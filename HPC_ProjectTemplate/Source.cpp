@@ -1,110 +1,146 @@
 #include <iostream>
-#include <math.h>
-#include <stdlib.h>
-#include<string.h>
-#include<msclr\marshal_cppstd.h>
-#include <ctime>// include this header 
-#pragma once
+#include <limits>
+#include <vector>
+#include <omp.h>
 
-#using <mscorlib.dll>
 #using <System.dll>
 #using <System.Drawing.dll>
-#using <System.Windows.Forms.dll>
-using namespace std;
-using namespace msclr::interop;
 
-int* inputImage(int* w, int* h, System::String^ imagePath) //put the size of image in w & h
+using namespace System;
+using namespace System::Drawing;
+using namespace System::Drawing::Imaging;
+using namespace System::IO;
+
+// Compile the OpenMP function as native C++ within this C++/CLI file.
+#pragma managed(push, off)
+
+void histogram_equalization_omp(const int* image, int num_pixels, int* output)
 {
-	int* input;
+    constexpr int num_bins = 256;
+    int bins[num_bins] = {};
+    int mapping[num_bins] = {};
+    std::vector<int> thread_totals(omp_get_max_threads(), 0);
 
+    // 1. Count intensities in private histograms, then merge them.
+#pragma omp parallel
+    {
+        int local_bins[num_bins] = {};
 
-	int OriginalImageWidth, OriginalImageHeight;
+#pragma omp for nowait
+        for (int i = 0; i < num_pixels; ++i)
+            ++local_bins[image[i]];
 
-	//*********************************************************Read Image and save it to local arrayss*************************	
-	//Read Image and save it to local arrayss
+#pragma omp critical
+        {
+            for (int i = 0; i < num_bins; ++i)
+                bins[i] += local_bins[i];
+        }
+    }
 
-	System::Drawing::Bitmap BM(imagePath);
+    // 2. Compute cumulative counts in parallel.
+#pragma omp parallel
+    {
+        int id = omp_get_thread_num();
+        int running_count = 0;
 
-	OriginalImageWidth = BM.Width;
-	OriginalImageHeight = BM.Height;
-	*w = BM.Width;
-	*h = BM.Height;
-	int *Red = new int[BM.Height * BM.Width];
-	int *Green = new int[BM.Height * BM.Width];
-	int *Blue = new int[BM.Height * BM.Width];
-	input = new int[BM.Height*BM.Width];
-	for (int i = 0; i < BM.Height; i++)
-	{
-		for (int j = 0; j < BM.Width; j++)
-		{
-			System::Drawing::Color c = BM.GetPixel(j, i);
+#pragma omp for schedule(static) nowait
+        for (int i = 0; i < num_bins; ++i) {
+            running_count += bins[i];
+            mapping[i] = running_count;
+        }
 
-			Red[i * BM.Width + j] = c.R;
-			Blue[i * BM.Width + j] = c.B;
-			Green[i * BM.Width + j] = c.G;
+        thread_totals[id] = running_count;
 
-			input[i*BM.Width + j] = ((c.R + c.B + c.G) / 3); //gray scale value equals the average of RGB values
+        // Every thread needs the totals from the preceding threads.
+#pragma omp barrier
 
-		}
+        int offset = 0;
+        for (int t = 0; t < id; ++t)
+            offset += thread_totals[t];
 
-	}
-	return input;
+        // Same schedule and bounds give each thread its original bins.
+#pragma omp for schedule(static)
+        for (int i = 0; i < num_bins; ++i) {
+            int cumulative_count = mapping[i] + offset;
+            mapping[i] = static_cast<int>(
+                255LL * cumulative_count / num_pixels
+                );
+        }
+    }
+
+    // 3. Replace each input intensity with its equalized value.
+#pragma omp parallel for
+    for (int i = 0; i < num_pixels; ++i)
+        output[i] = mapping[image[i]];
 }
 
+#pragma managed(pop)
 
-void createImage(int* image, int width, int height, int index)
+void createImage(const int* pixels, int width, int height, String^ path)
 {
-	System::Drawing::Bitmap MyNewImage(width, height);
+    Bitmap bitmap(width, height);
 
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            int gray = pixels[y * width + x];
+            bitmap.SetPixel(x, y, Color::FromArgb(gray, gray, gray));
+        }
+    }
 
-	for (int i = 0; i < MyNewImage.Height; i++)
-	{
-		for (int j = 0; j < MyNewImage.Width; j++)
-		{
-			//i * OriginalImageWidth + j
-			if (image[i*width + j] < 0)
-			{
-				image[i*width + j] = 0;
-			}
-			if (image[i*width + j] > 255)
-			{
-				image[i*width + j] = 255;
-			}
-			System::Drawing::Color c = System::Drawing::Color::FromArgb(image[i*MyNewImage.Width + j], image[i*MyNewImage.Width + j], image[i*MyNewImage.Width + j]);
-			MyNewImage.SetPixel(j, i, c);
-		}
-	}
-	MyNewImage.Save("..//Data//Output//outputRes" + index + ".png");
-	cout << "result Image Saved " << index << endl;
+    bitmap.Save(path, ImageFormat::Png);
+    Console::WriteLine("Saved {0}", path);
 }
-
 
 int main()
 {
-	int ImageWidth = 4, ImageHeight = 4;
+    try {
+        String^ input_path = Path::GetFullPath("../Data/Input/test.png");
+        String^ output_dir = Path::GetFullPath("../Data/Output");
 
-	int start_s, stop_s, TotalTime = 0;
+        if (!File::Exists(input_path)) {
+            Console::Error->WriteLine("Input image not found: {0}", input_path);
+            return 1;
+        }
 
-	System::String^ imagePath;
-	std::string img;
-	img = "..//Data//Input//test.png";
+        Directory::CreateDirectory(output_dir);
 
-	imagePath = marshal_as<System::String^>(img);
-	int* imageData = inputImage(&ImageWidth, &ImageHeight, imagePath);
-	
-	start_s = clock();
-	/*
+        Bitmap source(input_path);
+        int width = source.Width;
+        int height = source.Height;
 
-	*/
-	stop_s = clock();
-	TotalTime += (stop_s - start_s) / double(CLOCKS_PER_SEC) * 1000;
-	createImage(imageData, ImageWidth, ImageHeight, 1);
-	cout << "time: " << TotalTime << endl;
+        long long pixel_count = static_cast<long long>(width) * height;
+        if (pixel_count > (std::numeric_limits<int>::max)()) {
+            Console::Error->WriteLine("Image is too large for integer indexing.");
+            return 1;
+        }
 
-	free(imageData);
-	return 0;
+        int num_pixels = static_cast<int>(pixel_count);
+        std::vector<int> image(num_pixels);
+        std::vector<int> output(num_pixels);
 
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                Color pixel = source.GetPixel(x, y);
+                image[y * width + x] = (pixel.R + pixel.G + pixel.B) / 3;
+            }
+        }
+
+        createImage(image.data(), width, height,
+            Path::Combine(output_dir, "outputRes1.png"));
+
+        double start = omp_get_wtime();
+        histogram_equalization_omp(image.data(), num_pixels, output.data());
+        double elapsed_ms = (omp_get_wtime() - start) * 1000.0;
+
+        createImage(output.data(), width, height,
+            Path::Combine(output_dir, "outputRes2.png"));
+
+        std::cout << "OpenMP histogram equalization: "
+            << elapsed_ms << " ms\n";
+        return 0;
+    }
+    catch (System::Exception^ ex) {
+        Console::Error->WriteLine(ex->Message);
+        return 1;
+    }
 }
-
-
-
