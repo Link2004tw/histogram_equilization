@@ -1,0 +1,26 @@
+# Build output
+sequential/build/
+Debug/
+Release/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.idb
+*.tlog
+*.lastbuildstate
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.VC.db
+ipch/
+
+# Generated data and results (regenerate with scripts/)
+sequential/data/
+sequential/results/
+
+# Python
+__pycache__/
+*.pyc
