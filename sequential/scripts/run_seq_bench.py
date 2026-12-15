@@ -6,7 +6,7 @@ and summarised in the terminal.
 
 Usage:
     python scripts/run_seq_bench.py
-    python scripts/run_seq_bench.py --repeat 10 --pattern "albert_*.png"
+    python scripts/run_seq_bench.py --repeat 10 --pattern "albert_*.pgm"
 """
 import argparse
 import datetime
@@ -18,6 +18,11 @@ import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RESULT_RE = re.compile(r"^RESULT,(?P<body>.+)$", re.MULTILINE)
+
+
+def default_exe() -> str:
+    name = "seq.exe" if os.name == "nt" else "seq"
+    return str(ROOT / "build" / name)
 
 
 def parse_result(stdout: str) -> dict:
@@ -39,7 +44,7 @@ def machine_info() -> str:
              "(Get-CimInstance Win32_Processor).Name"],
             capture_output=True, text=True, check=True,
         ).stdout.strip() or cpu
-    except Exception:  # best effort only
+    except Exception:
         pass
     return (
         f"timestamp : {datetime.datetime.now().isoformat(timespec='seconds')}\n"
@@ -53,17 +58,17 @@ def machine_info() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", default=str(ROOT / "build" / "seq.exe"))
+    parser.add_argument("--exe", default=default_exe())
     parser.add_argument("--data", default=str(ROOT / "data"))
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--csv", default=str(ROOT / "results" / "seq_timings.csv"))
-    parser.add_argument("--pattern", default="*.png")
+    parser.add_argument("--pattern", default="*.pgm")
     parser.add_argument("--max-level", type=int, default=255)
     args = parser.parse_args()
 
     exe = pathlib.Path(args.exe)
     if not exe.exists():
-        print(f"error: {exe} not found -- run build.bat first")
+        print(f"error: {exe} not found -- build first (build.bat or make)")
         return 1
 
     images = sorted(pathlib.Path(args.data).glob(args.pattern))
@@ -76,8 +81,7 @@ def main() -> int:
     results_dir.mkdir(parents=True, exist_ok=True)
     (results_dir / "machine_info.txt").write_text(machine_info(), encoding="utf-8")
 
-    output = results_dir / "bench_out.png"
-    rows = []
+    output = results_dir / "bench_out.pgm"
     for image in images:
         command = [
             str(exe), str(image), str(output),
@@ -85,8 +89,7 @@ def main() -> int:
             "--repeat", str(args.repeat),
             "--quiet", "--csv", args.csv,
         ]
-        # Warm-up run: brings the file into the OS cache and excludes the
-        # first-touch page faults from the measured runs.
+
         warmup = [
             str(exe), str(image), str(output),
             "--max-level", str(args.max_level),
@@ -95,7 +98,6 @@ def main() -> int:
         subprocess.run(warmup, check=True, capture_output=True, text=True)
         completed = subprocess.run(command, check=True, capture_output=True, text=True)
         fields = parse_result(completed.stdout)
-        rows.append((image.name, fields))
         print(f"{image.name:24s} {fields['width']:>5s}x{fields['height']:<5s} "
               f"{int(fields['pixels']):>10,d} px  "
               f"compute {float(fields['compute_ms']):8.3f} ms  "

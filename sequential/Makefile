@@ -1,5 +1,3 @@
-# Makefile -- portable build for g++/clang (Linux, macOS, MinGW).
-# On Windows with MSVC use build.bat instead.
 CXX      ?= g++
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
 INCLUDES  = -Iinclude -Ithird_party
@@ -11,6 +9,7 @@ COMMON    = src/histeq_common.cpp src/image_io.cpp
 all: seq test
 
 seq: $(BUILD)/seq
+
 test: $(BUILD)/test_seq
 
 $(BUILD)/seq: $(COMMON) src/seq_main.cpp | $(BUILD)
