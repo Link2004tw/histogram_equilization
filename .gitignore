@@ -28,7 +28,7 @@ sequential/data/
 sequential/results/
 results/*
 !results/benchmark_results.md
-/Data/[Oo]ut[Pp]ut/
+**/[Dd]ata/[Oo]ut[Pp]ut/
 
 # Python
 __pycache__/
