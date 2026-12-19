@@ -1,0 +1,1251 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!50!black,
+  citecolor=blue!50!black
+}
+
+\graphicspath{{figures/}}
+
+\definecolor{codebg}{gray}{0.96}
+\definecolor{codekw}{rgb}{0.0,0.15,0.55}
+\definecolor{codecm}{rgb}{0.35,0.35,0.35}
+\definecolor{codestr}{rgb}{0.65,0.1,0.1}
+
+\lstdefinestyle{cpp}{
+  language=C++,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecm}\itshape,
+  stringstyle=\color{codestr},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  numbersep=6pt,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{gray!50},
+  backgroundcolor=\color{codebg},
+  showstringspaces=false,
+  tabsize=2,
+  captionpos=b,
+  columns=fullflexible,
+  keepspaces=true,
+  moredelim=[is][\color{red!80!black}\bfseries]{@@}{@@}
+}
+
+\newcommand{\student}[2]{#1 & ID:~#2 \\[2pt]}
+
+\title{Parallel Histogram Equalization of Gray Scale Images}
+\author{}
+\date{}
+
+\begin{document}
+
+% =====================================================================
+% COVER PAGE
+% =====================================================================
+\begin{titlepage}
+\thispagestyle{empty}
+\centering
+\vspace*{1.2cm}
+
+{\Large\bfseries CSE421 (UG2023) -- High-Performance Computing\par}
+\vspace{0.9cm}
+
+{\Huge\bfseries Project \#4\par}
+\vspace{0.6cm}
+
+{\LARGE\bfseries Parallel Histogram Equalization of Gray Scale Images\par}
+\vspace{0.5cm}
+
+{\large Sequential \quad$\vert$\quad OpenMP \quad$\vert$\quad MPI\par}
+
+\vspace{1.6cm}
+
+{\large\bfseries Submitted to:\par}
+\vspace{0.35cm}
+{\large Dr. Tamer Mostafa\par}
+{\large Dr. Mahmoud Zidan\par}
+
+\vspace{1.4cm}
+
+{\large\bfseries Submitted by:\par}
+\vspace{0.35cm}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}ll@{}}
+\student{Renad Ibrahim}{23P0292}
+\student{Nada Serour}{23P0272}
+\student{Fady Joseph}{23P0124}
+\student{John George}{23P0266}
+\student{Peter Maged}{23P0192}
+\end{tabular}
+
+\vfill
+{\large Parallel Histogram Equalization of Gray Scale Images -- Project Report\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introduction and Main Theoretical Idea}
+% =====================================================================
+
+Histogram equalization is a classical image-contrast enhancement technique.
+For an 8-bit grayscale image with $N = W \times H$ pixels, let $h(v)$ be the
+number of pixels whose intensity is $v \in \{0,\dots,255\}$ and let $B = 256$
+be the number of histogram bins. The algorithm spreads the most frequent
+intensities over the full output range, increasing the global contrast of an
+image whose histogram is concentrated in a narrow band (for example a dark
+low-light image or a low-contrast photograph).
+
+\subsection{Mathematical formulation}
+
+For a configurable maximum output level $L_{\max}$ (255 by default), the
+classical formulation is:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Histogram:} count pixels per intensity,
+        \[ h(v) = \#\{\,i : \mathrm{in}[i] = v\,\}. \]
+  \item \textbf{Probability mass function:}
+        \[ p(v) = \frac{h(v)}{N}. \]
+  \item \textbf{Cumulative distribution function (CDF):}
+        \[ c(v) = \sum_{u=0}^{v} p(u). \]
+  \item \textbf{Intensity mapping (lookup table, LUT):}
+        \[ T(v) = \left\lfloor c(v)\,(L_{\max}) \right\rfloor
+               = \left\lfloor \frac{\mathrm{cum}(v)\,L_{\max}}{N} \right\rfloor, \]
+        where $\mathrm{cum}(v) = \sum_{u=0}^{v} h(u)$ is the integer cumulative count.
+  \item \textbf{Remapping:} for every pixel,
+        \[ \mathrm{out}[i] = T(\mathrm{in}[i]). \]
+\end{enumerate}
+
+\paragraph{Integer implementation.}
+Instead of floating-point probabilities we use 64-bit integer cumulative
+counts. The scaling step becomes
+\[
+  T(v) = \left\lfloor \frac{\mathrm{cum}(v) \cdot L_{\max}}{N} \right\rfloor,
+  \qquad
+  T(v) = \frac{\mathrm{cum}(v) \cdot L_{\max}}{N} \text{ in integer division.}
+\]
+This avoids floating-point rounding differences at the floor step and guarantees
+that all three implementations (sequential, OpenMP, MPI) compute exactly the
+same LUT and therefore identical outputs. Colour inputs are converted to 8-bit
+grayscale with the same integer formula in every version:
+\[
+  g = \left\lfloor \frac{R + G + B}{3} \right\rfloor.
+\]
+
+\subsection{Worked example from the project brief}
+
+The brief specifies a $4 \times 4$ input with intensities 1--8 and an output
+range 1--20 ($L_{\max} = 20$). The input is
+\[
+\begin{bmatrix}
+3 & 2 & 4 & 5\\
+7 & 7 & 8 & 2\\
+3 & 1 & 2 & 3\\
+5 & 4 & 6 & 7
+\end{bmatrix}.
+\]
+The histogram, cumulative counts, and LUT ($T(v)=\lfloor \mathrm{cum}(v)\cdot 20 / 16\rfloor$)
+are:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{c|cccccccc}
+\toprule
+$v$ & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 \\
+\midrule
+$h(v)$      & 1 & 3 & 3 & 2 & 2 & 1 & 3 & 1 \\
+$\mathrm{cum}(v)$ & 1 & 4 & 7 & 9 & 11 & 12 & 15 & 16 \\
+$T(v)$      & 1 & 5 & 8 & 11 & 13 & 15 & 18 & 20 \\
+\bottomrule
+\end{tabular}
+\caption{Worked-example histogram, cumulative counts and LUT ($L_{\max}=20$).}
+\end{table}
+
+Applying $T$ to every pixel gives the exact expected output:
+\[
+\begin{bmatrix}
+8 & 5 & 11 & 13\\
+18 & 18 & 20 & 5\\
+8 & 1 & 5 & 8\\
+13 & 11 & 15 & 18
+\end{bmatrix}.
+\]
+This exact case is checked by the sequential unit tests and by the command-line
+test with \texttt{--max-level 20}.
+
+\subsection{Why and how we parallelize}
+
+For each image, the work consists of two passes over $N$ pixels plus a tiny
+$B=256$ step:
+\begin{itemize}[leftmargin=1.35em]
+  \item histogram pass: $N$ read+increment operations;
+  \item LUT construction: $B$ additions/divisions (negligible for $N \gg B$);
+  \item remap pass: $N$ lookups/writes.
+\end{itemize}
+Both pixel passes are data-parallel and independent per pixel, except that the
+histogram must be reduced across workers before the LUT can be built (a global
+barrier). In OpenMP each thread accumulates a private histogram and merges it;
+in MPI ranks exchange partial histograms with \texttt{MPI\_Allreduce}, build the
+LUT cooperatively, and redistribute pixels with \texttt{MPI\_Scatterv} and
+\texttt{MPI\_Gatherv}. The problem is memory-bound (roughly two bytes of memory
+traffic per pixel) rather than compute-heavy, which is important when
+interpreting the scaling results later.
+
+\subsection{Complexity overview}
+
+Let $N$ be the number of pixels, $B = 256$ the number of bins, and $p$ the
+number of workers (threads or processes).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}p{3.4cm}p{3.7cm}p{4.0cm}p{4.0cm}@{}}
+\toprule
+ & Sequential & OpenMP & MPI \\
+\midrule
+Histogram & $O(N)$ & $O(N/p)$ + $O(pB)$ merge & $O(N/p)$ + $O(B)$ reduce \\
+LUT build & $O(B)$ & $O(B)$ (parallel prefix over bins) & $O(B)$ + $O(p)$ exscan \\
+Remap & $O(N)$ & $O(N/p)$ & $O(N/p)$ \\
+Compute total & $O(N)$ & $O(N/p + Bp)$ & $O(N/p + B + p)$ \\
+Communication & -- & shared-memory merge $O(pB)$ & scatter+gather $O(N)$ bytes, collectives $O(B+p)$ \\
+Extra memory & $O(B)$ & $O(pB)$ & $O(N/p + B)$ per rank (rank 0 holds $O(N)$) \\
+\bottomrule
+\end{tabular}
+\caption{Time and memory complexity of the three implementations.}
+\label{tab:complexity}
+\end{table}
+
+% =====================================================================
+\section{Sequential Implementation (C++)}
+% =====================================================================
+
+\subsection{Code organization}
+
+The sequential version is self-contained in \texttt{sequential/}:
+\begin{itemize}[leftmargin=1.35em]
+  \item \texttt{include/histeq\_common.h}, \texttt{include/image\_io.h},
+        \texttt{include/timer.h} -- shared interfaces and timer helper;
+  \item \texttt{src/histeq\_common.cpp} -- histogram, LUT, remap, checksum,
+        and pixel comparison;
+  \item \texttt{src/image\_io.cpp} -- PNG/JPEG/BMP/TGA/PGM loading via vendored
+        header-only \texttt{stb\_image.h}/\texttt{stb\_image\_write.h}, grayscale
+        conversion, PNG/PGM writing;
+  \item \texttt{src/seq\_main.cpp} -- command-line driver, timing, optional CSV,
+        dump-gray and compare modes;
+  \item \texttt{tests/test\_seq.cpp} -- 13 unit tests; \texttt{tests/run\_tests.bat};
+  \item \texttt{build.bat} (Windows MSVC, \texttt{/O2}, C11/C++17) and
+        \texttt{Makefile} (Linux/macOS/MinGW).
+\end{itemize}
+
+The three core functions are intentionally simple and shared conceptually with
+the parallel versions:
+
+\begin{lstlisting}[style=cpp, caption={Core sequential functions: histogram, LUT and remap (excerpt from \texttt{sequential/src/histeq\_common.cpp}).}, label={lst:seq}]
+namespace histeq {
+vector<uint64_t> build_histogram(const uint8_t* pixels, size_t n) {
+  vector<uint64_t> hist(kBins, 0);
+  for (size_t i = 0; i < n; ++i) {
+    ++hist[pixels[i]];
+  }
+  return hist;
+}
+
+vector<uint8_t> build_lut(const vector<uint64_t>& hist,
+                           size_t n, int max_level) {
+  vector<uint8_t> lut(kBins, 0);
+  if (n == 0) return lut;
+  const uint64_t max_level_u = static_cast<uint64_t>(max_level);
+  uint64_t cum = 0;
+  for (int v = 0; v < kBins; ++v) {
+    cum += hist[static_cast<size_t>(v)];
+    lut[static_cast<size_t>(v)] =
+        static_cast<uint8_t>((cum * max_level_u) / n);
+  }
+  return lut;
+}
+
+void apply_lut(const uint8_t* in, uint8_t* out, size_t n,
+               const vector<uint8_t>& lut) {
+  for (size_t i = 0; i < n; ++i) {
+    out[i] = lut[in[i]];
+  }
+}
+}
+\end{lstlisting}
+
+The driver loads the input image, runs the three steps inside the timed region,
+and optionally repeats the computation \texttt{--repeat R} times to report a
+mean compute time (image I/O is measured separately and excluded from the main
+comparison):
+
+\begin{lstlisting}[style=cpp, caption={Timed compute loop in \texttt{sequential/src/seq\_main.cpp}.}, label={lst:seqmain}]
+for (int run = 0; run < options.repeat; ++run) {
+  timer.start();
+  const std::vector<uint64_t> hist =
+      histeq::build_histogram(input.gray.data(), input.gray.size());
+  const std::vector<uint8_t> lut =
+      histeq::build_lut(hist, input.gray.size(), options.max_level);
+  histeq::apply_lut(input.gray.data(), output.gray.data(),
+                    input.gray.size(), lut);
+  const double t = timer.elapsed_ms();
+  compute_sum += t;
+  if (run == 0 || t < compute_min) compute_min = t;
+}
+\end{lstlisting}
+
+\subsection{Correctness checks}
+The sequential test suite covers: the brief's $4\times4$ example (exact output),
+a $1\times1$ image, an all-black image, a constant image (correctly maps to
+$L_{\max}$), a full-range ramp, a $512\times512$ random image against a naive
+reference (max difference 0 at $L_{\max}=255$ and 20), and a PGM round trip.
+The CLI check \texttt{seq --max-level 20 tests/data/4x4\_in.pgm out.pgm} matches
+\texttt{tests/expected/4x4.expected.pgm} byte-for-byte. The sequential output
+is also the reference used by \texttt{seq --compare} to verify that OpenMP and
+MPI produce pixel-identical results.
+
+\subsection{Sequential scaling with image size}
+The sequential implementation is linear in the number of pixels, as expected
+from two $O(N)$ passes plus an $O(256)$ LUT. Measured on the albert image series
+(MSVC \texttt{/O2}, mean of 5 runs, PGM input, compute only):
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Image & Pixels & Compute (ms) & ns/pixel \\
+\midrule
+albert\_512  & 262,144    & 0.21  & 0.80 \\
+albert\_1024 & 1,048,576  & 1.10  & 1.05 \\
+albert\_2048 & 4,194,304  & 4.24  & 1.01 \\
+albert\_4096 & 16,777,216 & 17.12 & 1.02 \\
+albert\_8192 & 67,108,864 & 72.26 & 1.08 \\
+\bottomrule
+\end{tabular}
+\caption{Sequential strong scaling by image size (compute only).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{seq_scaling.png}
+\caption{Sequential compute time versus number of pixels; the line is linear $O(N)$ and cost is about 1 ns/pixel.}
+\label{fig:seqscaling}
+\end{figure}
+
+Cost is about 1 ns per pixel over a $256\times$ size range: the operation is
+memory-bound (two passes over the image plus a 256-entry LUT), while PNG
+encode/decode dominates total wall time, which is why all benchmarks report
+compute time separately from I/O.
+
+% =====================================================================
+\section{OpenMP Implementation (C++)}
+% =====================================================================
+
+\subsection{Structure and parallel design}
+
+The OpenMP implementation lives in \texttt{omp/Source.cpp} and is built with
+MSVC as a C++/CLI application (\texttt{cl /clr /O2 Source.cpp}, \texttt{build.bat}).
+C++/CLI/.NET \texttt{System.Drawing.Bitmap} is used for image input/output and
+the optional WinForms viewer (original vs equalized tabs); the compute kernel
+\texttt{histogram\_equalization\_omp} is wrapped in
+\texttt{\#pragma managed(push, off)} so that it runs as native code with
+OpenMP. The number of threads is set dynamically with
+\texttt{omp\_set\_num\_threads(threads)} for each measurement and the benchmark
+uses \texttt{omp\_set\_dynamic(0)}.
+
+The parallel algorithm has four steps, all inside one
+\texttt{\#pragma omp parallel} region:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Private histogram accumulation.} Each thread declares a private
+        \texttt{int local\_bins[256] = \{\}} and processes its share of pixels
+        via \texttt{\#pragma omp for nowait}; no two threads write the same
+        histogram, so there are no data races.
+  \item \textbf{Merge.} A \texttt{\#pragma omp critical} section adds each
+        thread's 256-bin histogram into the global \texttt{bins[256]} array,
+        followed by a barrier.
+  \item \textbf{Parallel cumulative sum / LUT.} The 256 bins are partitioned
+        across threads with \texttt{\#pragma omp for schedule(static) nowait};
+        each thread computes local cumulative counts into \texttt{mapping[]},
+        stores its block total in \texttt{thread\_totals[id]}, then after a
+        barrier adds the sum of previous threads' totals as an offset
+        ($\sum_{t<id} \mathrm{thread\_totals}[t]$). The second parallel loop
+        normalizes each cumulative count to
+        \texttt{255LL * cumulative\_count / num\_pixels}.
+  \item \textbf{Remap.} \texttt{\#pragma omp for nowait} performs
+        \texttt{output[i] = mapping[image[i]]} for every pixel in parallel.
+\end{enumerate}
+
+The following listing highlights the parallelized parts with red bold text:
+the parallel region, work-sharing loops, critical merge and barriers.
+
+\begin{lstlisting}[style=cpp, caption={OpenMP equalization kernel (\texttt{omp/Source.cpp}); red bold = parallelized parts.}, label={lst:omp}]
+void histogram_equalization_omp(const int* image, int num_pixels, int* output)
+{
+    const int num_bins = 256;
+    int bins[num_bins] = {};
+    int mapping[num_bins] = {};
+    std::vector<int> thread_totals(omp_get_max_threads(), 0);
+
+@@#pragma omp parallel@@
+    {
+        int local_bins[num_bins] = {};
+        int id = omp_get_thread_num();
+        int running_count = 0;
+
+        // Parallel histogram: each thread counts into its private bins
+@@#pragma omp for nowait@@
+        for (int i = 0; i < num_pixels; i++)
+            local_bins[image[i]]++;
+
+        // Merge private histograms into the global histogram (race-free)
+@@#pragma omp critical@@
+        {
+            for (int i = 0; i < num_bins; i++)
+                bins[i] += local_bins[i];
+        }
+
+@@#pragma omp barrier@@
+        // Parallel cumulative sum over bins (each thread owns a block)
+@@#pragma omp for schedule(static) nowait@@
+        for (int i = 0; i < num_bins; i++) {
+            running_count += bins[i];
+            mapping[i] = running_count;
+        }
+        thread_totals[id] = running_count;
+
+@@#pragma omp barrier@@
+        // Add previous threads' cumulative totals (prefix offset)
+        int offset = 0;
+        for (int t = 0; t < id; t++)
+            offset += thread_totals[t];
+
+        // Normalize to 0..255 and build the final LUT in parallel
+@@#pragma omp for schedule(static)@@
+        for (int i = 0; i < num_bins; i++) {
+            int cumulative_count = mapping[i] + offset;
+            mapping[i] = static_cast<int>(
+                255LL * cumulative_count / num_pixels);
+        }
+
+        // Parallel remap: each pixel replaced by its mapped value
+@@#pragma omp for nowait@@
+        for (int i = 0; i < num_pixels; i++)
+            output[i] = mapping[image[i]];
+    }
+}
+\end{lstlisting}
+
+The benchmark runs a warm-up followed by 20 timed repetitions per thread count
+using \texttt{omp\_get\_wtime()} and reports the average in milliseconds, plus
+speedup and efficiency. In the original program the thread counts were
+\texttt{\{1,2,4,8,16\}} and the six images in \texttt{Data/Input} were fixed.
+For the LOL dataset extension we added optional command-line flags
+(\texttt{--input-dir}, \texttt{--output-dir}, \texttt{--list}/\texttt{--images},
+\texttt{--threads}, \texttt{--runs}, \texttt{--no-save}, \texttt{--no-original});
+the defaults still reproduce the original behavior exactly.
+
+\subsection{Notes on parallel efficiency}
+The work per image is tiny (for example $512\times512$ images take about
+$0.2$--$0.25$ ms sequentially), while every call pays for starting the parallel
+region, two barriers, and the $p\times256$ critical merge. As shown in
+Section~\ref{sec:results}, this overhead is comparable to the whole compute
+time on the available images, so OpenMP speedup is at most $1.07\times$ on the
+original set and essentially flat on the $600\times400$ LOL images. The
+parallelization is nevertheless real: both the histogram pass and remap pass
+are distributed across threads, with per-thread private histograms merged
+correctly.
+
+% =====================================================================
+\section{MPI Implementation (C++)}
+% =====================================================================
+
+\subsection{Structure and communication pattern}
+
+The MPI implementation is a self-contained C++ program in
+\texttt{mpi/main.cpp}, built with CMake (Release configuration, MS-MPI) and
+linked only against \texttt{MPI::MPI::CXX} plus the vendored stb headers. One
+launch (\texttt{mpiexec -n 16}) tests $P \in \{1,2,4,8,16\}$ processes: a
+communicator containing the first $P$ ranks is created with
+\texttt{MPI\_Comm\_split}, idle ranks wait quietly, and each configuration runs
+one warm-up plus 200 timed repetitions using \texttt{MPI\_Wtime()}; the slowest
+process's mean time is reported.
+
+The parallel algorithm:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Load and broadcast.} Rank 0 loads the image with stb, converts
+        it to grayscale with $(R+G+B)/3$, and broadcasts \texttt{\{width,height\}}
+        with \texttt{MPI\_Bcast}.
+  \item \textbf{Partition.} \texttt{split(total, P, counts, displs)} gives each
+        rank $\lfloor N/P\rfloor$ or $\lceil N/P\rceil$ pixels; this handles
+        $N$ not divisible by $P$. Pixels are 1 byte each.
+  \item \textbf{Scatterv.} \texttt{MPI\_Scatterv} sends each rank its contiguous
+        pixel chunk into \texttt{local[]}.
+  \item \textbf{Local histograms + Allreduce.} Each rank counts its local chunk
+        into a private 256-bin histogram; \texttt{MPI\_Allreduce(MPI\_SUM)}
+        produces the global histogram \texttt{bins[256]} on every rank.
+  \item \textbf{Cooperative cumulative sum.} The 256 bins are split between
+        ranks ($\lceil 256/P\rceil$ each). Each rank computes partial cumulative
+        sums for its bin block, then \texttt{MPI\_Exscan} gives the sum of all
+        previous ranks' totals as \texttt{offset} (undefined on rank 0, set to 0).
+        Each rank maps its bins:
+        \texttt{(unsigned char)(255LL * (part[i] + offset) / numPixels)}.
+  \item \textbf{Allgatherv.} \texttt{MPI\_Allgatherv} gathers all mapped bin
+        blocks into the full 256-entry LUT \texttt{mapping[]} on every rank.
+  \item \textbf{Remap + Gatherv.} Each rank remaps its local pixels in place
+        and \texttt{MPI\_Gatherv} collects the chunks back on rank 0, which
+        writes the equalized PNG.
+\end{enumerate}
+
+The function below is the parallel core; the collective communication calls
+(highlighted in red bold) are the parts that are parallelized across processes:
+
+\begin{lstlisting}[style=cpp, caption={MPI equalization kernel (\texttt{mpi/main.cpp}); red bold = collective/parallel operations.}, label={lst:mpi}]
+static void histogramEqualizationMPI(const unsigned char* image, int numPixels,
+                                     unsigned char* output,
+                                     unsigned char* local,
+                                     const int* counts, const int* displs,
+                                     const int* binCounts,
+                                     const int* binDispls, MPI_Comm comm)
+{
+    int rank;
+    MPI_Comm_rank(comm, &rank);
+    int n = counts[rank];
+
+    // Parallel pixel distribution: each rank gets its own chunk
+    @@MPI_Scatterv@@(image, counts, displs, MPI_UNSIGNED_CHAR,
+                 local, n, MPI_UNSIGNED_CHAR, 0, comm);
+
+    // Local histogram per process, then global sum in parallel
+    int localBins[NUM_BINS] = {0};
+    int bins[NUM_BINS];
+    for (int i = 0; i < n; i++)
+        localBins[local[i]]++;
+    @@MPI_Allreduce@@(localBins, bins, NUM_BINS, MPI_INT, MPI_SUM, comm);
+
+    // Cumulative counts: each process handles its own block of bins
+    int first = binDispls[rank];
+    int binCount = binCounts[rank];
+    int part[NUM_BINS];
+    int running = 0;
+    for (int i = 0; i < binCount; i++) {
+        running += bins[first + i];
+        part[i] = running;
+    }
+
+    // Offset = sum of totals of all previous processes
+    int offset = 0;
+    @@MPI_Exscan@@(&running, &offset, 1, MPI_INT, MPI_SUM, comm);
+    if (rank == 0) offset = 0; // undefined on rank 0
+
+    // Apply offset, normalize and share the LUT in parallel
+    unsigned char mappedPart[NUM_BINS];
+    for (int i = 0; i < binCount; i++)
+        mappedPart[i] = (unsigned char)(255LL * (part[i] + offset) / numPixels);
+    unsigned char mapping[NUM_BINS];
+    @@MPI_Allgatherv@@(mappedPart, binCount, MPI_UNSIGNED_CHAR, mapping,
+                   binCounts, binDispls, MPI_UNSIGNED_CHAR, comm);
+
+    // Parallel remap of local pixels, then collect the result
+    for (int i = 0; i < n; i++)
+        local[i] = mapping[local[i]];
+    @@MPI_Gatherv@@(local, n, MPI_UNSIGNED_CHAR,
+                output, counts, displs, MPI_UNSIGNED_CHAR, 0, comm);
+}
+\end{lstlisting}
+
+\subsection{Handling arbitrary sizes and process counts}
+\texttt{split(total, size, counts, displs)} sets
+\texttt{counts[i] = total/size + (i < total\%size ? 1 : 0)} and cumulative
+displacements, so $N$ need not be divisible by $P$ (and similarly for the 256
+bins). The same code accepts any image size at runtime; rank 0 is the only
+process that performs file I/O and broadcasts the dimensions. For the LOL
+dataset validation we added optional flags (\texttt{--input-dir},
+\texttt{--output-dir}, \texttt{--list}/\texttt{--images}, \texttt{--procs},
+\texttt{--runs}, \texttt{--no-save}, \texttt{--no-original}) while keeping the
+original six-image defaults unchanged.
+
+For small images the communication volume $O(N)$ bytes for
+\texttt{MPI\_Scatterv}+\texttt{MPI\_Gatherv} plus collective latency dominates.
+At 16 processes on this machine (16 logical CPUs = 8 physical cores with
+hyper-threading), oversubscription adds context-switching/synchronization cost;
+the results below show this clearly.
+
+% =====================================================================
+\section{Experimental Setup}
+% =====================================================================
+
+\subsection{Machine, compilers and MPI}
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Value \\
+\midrule
+Machine & Links-legion, Windows 11 (10.0.26200) \\
+CPU & 11th Gen Intel Core i7-11800H @ 2.30 GHz, 8 cores / 16 logical \\
+Sequential compiler & MSVC \texttt{/O2}, C++17 (C API available) \\
+OpenMP compiler & MSVC \texttt{cl /clr /O2} (C++/CLI + OpenMP), \texttt{build.bat} \\
+MPI & Microsoft MPI (MS-MPI), CMake Release build \\
+Timing method & compute only (I/O excluded); warm-up + mean of 20 runs (seq, OpenMP); \\
+ & mean of 200 runs on the slowest process (MPI, includes communication) \\
+Python tooling & Python 3 standard library for original scripts; NumPy, Pillow and \\
+ & Matplotlib for LOL validation scripts \\
+\bottomrule
+\end{tabular}
+\caption{Measurement environment.}
+\end{table}
+
+\subsection{Input images}
+The shared benchmark set in \texttt{Data/Input} contains six PNG images of
+different sizes (73k--3.9M pixels) plus a JPEG and generated albert series for
+size scaling. All three versions use the same files; colour inputs are
+converted with $(R+G+B)/3$.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Image & Dimensions & Pixels \\
+\midrule
+moon & 512$\times$512 & 262,144 \\
+clock\_motion & 400$\times$300 & 120,000 \\
+camera & 512$\times$512 & 262,144 \\
+coins & 384$\times$303 & 116,352 \\
+page & 384$\times$191 & 73,344 \\
+test & 2000$\times$1956 & 3,912,000 \\
+\bottomrule
+\end{tabular}
+\caption{Shared input image set used for the three-way comparison.}
+\end{table}
+
+\subsection{Measurement hygiene}
+\begin{itemize}[leftmargin=1.35em]
+  \item All times are compute time only (load/save excluded); total wall time
+        is reported separately where relevant.
+  \item Each timing is repeated many times after a warm-up and reported as a
+        mean (and minimum is recorded by the sequential tool).
+  \item MPI times include \texttt{Scatterv}/\texttt{Gatherv}/collective
+        communication, whereas sequential and OpenMP times do not perform
+        inter-process communication; cross-implementation speedups are therefore
+        conservative.
+  \item All versions use identical grayscale conversion and integer LUT math,
+        and output identity is checked with \texttt{seq --compare}.
+\end{itemize}
+
+% =====================================================================
+\section{Results and Comparison}
+\label{sec:results}
+% =====================================================================
+
+\subsection{Times per image (best configuration)}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrlrl@{}}
+\toprule
+Image & Size & Pixels & Sequential & \multicolumn{2}{c}{OpenMP (best)} & \multicolumn{2}{c}{MPI (best)} \\
+ & & & (ms) & (ms) & config & (ms) & config \\
+\midrule
+moon         & 512$\times$512   & 262,144   & 0.2371 & 0.2049 & 16 thr & 0.1179 & 4 proc \\
+clock\_motion& 400$\times$300   & 120,000   & 0.1043 & 0.0914 & 2 thr  & 0.0659 & 2 proc \\
+camera       & 512$\times$512   & 262,144   & 0.2515 & 0.2130 & 4 thr  & 0.1256 & 8 proc \\
+coins        & 384$\times$303   & 116,352   & 0.0913 & 0.0758 & 4 thr  & 0.0559 & 4 proc \\
+page         & 384$\times$191   & 73,344    & 0.0614 & 0.0533 & 8 thr  & 0.0471 & 2 proc \\
+test         & 2000$\times$1956 & 3,912,000 & 3.3918 & 4.0105 & 2 thr  & 1.2894 & 8 proc \\
+\bottomrule
+\end{tabular}
+\caption{Measured compute times (ms) per image, best configuration for each parallel version.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{best_time_per_image.png}
+\caption{Best compute time per image for sequential, OpenMP and MPI (log scale).}
+\end{figure}
+
+\subsection{OpenMP scaling}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Image & 1 thr & 2 thr & 4 thr & 8 thr & 16 thr \\
+\midrule
+moon         & 0.2116 & 0.2072 & 0.2118 & 0.2107 & 0.2049 \\
+clock\_motion& 0.0939 & 0.0914 & 0.0963 & 0.0973 & 0.0961 \\
+camera       & 0.2277 & 0.3076 & 0.2130 & 0.2184 & 0.2521 \\
+coins        & 0.0812 & 0.0779 & 0.0758 & 0.0766 & 0.0801 \\
+page         & 0.0539 & 0.0534 & 0.0535 & 0.0533 & 0.0557 \\
+test         & 4.1982 & 4.0105 & 4.1531 & 4.2517 & 4.0394 \\
+\bottomrule
+\end{tabular}
+\caption{OpenMP compute time (ms) versus thread count.}
+\end{table}
+
+\subsection{MPI scaling}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Image & 1 proc & 2 proc & 4 proc & 8 proc & 16 proc \\
+\midrule
+moon         & 0.2226 & 0.1391 & 0.1179 & 0.2461 & 0.6521 \\
+clock\_motion& 0.1354 & 0.0659 & 0.0669 & 0.0984 & 0.1669 \\
+camera       & 0.2141 & 0.1530 & 0.1332 & 0.1256 & 0.2937 \\
+coins        & 0.0881 & 0.0593 & 0.0559 & 0.0806 & 0.1392 \\
+page         & 0.0554 & 0.0471 & 0.0540 & 0.0593 & 0.9808 \\
+test         & 3.6607 & 2.2449 & 1.6457 & 1.2894 & 2.1792 \\
+\bottomrule
+\end{tabular}
+\caption{MPI compute time (ms, including communication) versus process count, launched with \texttt{mpiexec -n 16}.}
+\end{table}
+
+\subsection{Speedup and efficiency}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}llrrllrr@{}}
+\toprule
+ & \multicolumn{3}{c}{OpenMP} & \multicolumn{4}{c}{MPI} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-8}
+Image & Best & Speedup & Efficiency & Best & Speedup & Efficiency & Seq$\to$MPI \\
+\midrule
+moon         & 16 thr & 1.03$\times$ & 0.065 & 4 proc & 1.89$\times$ & 0.472 & 2.01$\times$ \\
+clock\_motion& 2 thr  & 1.03$\times$ & 0.514 & 2 proc & 2.05$\times$ & 1.027 & 1.58$\times$ \\
+camera       & 4 thr  & 1.07$\times$ & 0.267 & 8 proc & 1.71$\times$ & 0.213 & 2.00$\times$ \\
+coins        & 4 thr  & 1.07$\times$ & 0.268 & 4 proc & 1.58$\times$ & 0.394 & 1.63$\times$ \\
+page         & 8 thr  & 1.01$\times$ & 0.126 & 2 proc & 1.18$\times$ & 0.588 & 1.30$\times$ \\
+test         & 2 thr  & 1.05$\times$ & 0.523 & 8 proc & 2.84$\times$ & 0.355 & 2.63$\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Best-configuration speedup (versus 1 worker of the same version) and parallel efficiency; last column is MPI best versus sequential. Sequential$\to$OpenMP ranges $0.85\times$--$1.20\times$ (see \texttt{data.md}).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{speedup_vs_workers.png}
+\caption{Speedup $S(p)=T(1)/T(p)$ versus workers for OpenMP and MPI, with ideal $S=p$ line.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{efficiency_vs_workers.png}
+\caption{Parallel efficiency $E(p)=S(p)/p$ versus workers.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{time_vs_workers.png}
+\caption{Raw compute time versus worker count (log-log), showing the 8--16 process zone where oversubscription hurts.}
+\end{figure}
+
+\subsection{Output identity}
+All three versions use the same grayscale conversion and integer LUT, and the
+outputs are compared pixel-by-pixel with \texttt{seq --compare}:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Image & OpenMP vs sequential & MPI vs sequential \\
+\midrule
+moon, clock\_motion, camera, coins, page, test & MATCH & MATCH \\
+\bottomrule
+\end{tabular}
+\caption{Output identity check on the six shared images (max pixel difference 0 on PNG inputs). JPEG inputs are excluded from this check because stb and GDI+ JPEG decoders are not bit-exact.}
+\end{table}
+
+\subsection{Overhead and interpretation}
+\paragraph{Serial and runtime overhead.}
+Although the two pixel passes are parallelized, each call contains a fixed
+serial/overhead component:
+\begin{itemize}[leftmargin=1.35em]
+  \item OpenMP: entering/exiting the parallel region, two barriers, the
+        $p\times256$ critical merge, and thread wake-up latency. Even with one
+        thread the code still enters a parallel region, so OpenMP at 1 thread is
+        similar to or slightly slower than the pure sequential binary (for
+        example on \texttt{test}: 4.20 ms OpenMP 1-thread vs 3.39 ms
+        sequential, about 24\% overhead). With only $0.05$--$4.2$ ms of total
+        compute, this overhead dominates; the largest measured OpenMP speedup
+        is only $1.07\times$. In Amdahl terms an observed maximum speedup
+        near 1.05 implies an effective serial fraction near 95\% at these sizes.
+  \item MPI: \texttt{Scatterv} and \texttt{Gatherv} move $N$ bytes each way
+        (the full image must reach the workers and return), plus
+        \texttt{Allreduce}, \texttt{Exscan}, \texttt{Allgatherv} and barrier
+        latency. On \texttt{test}, 1-process MPI takes 3.66 ms versus 3.39 ms
+        sequential (about 8\% communication overhead), and scaling reaches
+        $2.84\times$ at 8 processes. On small images the communication latency
+        is comparable to the whole compute; at 16 processes on 8 physical cores
+        oversubscription makes every image slower (0.65 ms for moon,
+        2.18 ms for test), i.e.\ $<0.4\times$ speedup.
+  \item Memory bandwidth: at roughly 1 ns/pixel the sequential code is already
+        memory-bound. Parallel workers compete for the same memory bandwidth,
+        bounding the achievable speedup even if synchronization were free.
+\end{itemize}
+
+\paragraph{Comparison of approaches.}
+MPI performs best on the largest image (\texttt{test}: 1.29 ms at 8 processes
+versus 3.39 ms sequential, $2.63\times$ cross-implementation speedup), because
+the per-pixel work is large enough to amortize scatter/gather and collective
+latency. For the five smaller images (73k--262k pixels), both parallel versions
+are in the sub-millisecond range and differences between 1 and $p$ workers are
+small or negative; MPI still beats sequential on average due to efficient
+single-byte pixel transfer and stb I/O, but its own strong scaling is limited.
+OpenMP is easiest to integrate in shared memory and produces identical output,
+but it needs larger images (tens of megapixels) to amortize thread overhead on
+this problem.
+
+% =====================================================================
+\section{Before and After Images and Histograms}
+% =====================================================================
+
+All outputs below are 8-bit grayscale equalized images written by the
+implementations to \texttt{Data/Output/}. Each figure shows the original
+grayscale input (left) and the equalized output (right) for the same image.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{moon_before.png}
+  \caption{moon -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{moon_after.png}
+  \caption{moon -- equalized}
+\end{subfigure}
+
+\vspace{0.5em}
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{camera_before.png}
+  \caption{camera -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{camera_after.png}
+  \caption{camera -- equalized}
+\end{subfigure}
+
+\vspace{0.5em}
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{coins_before.png}
+  \caption{coins -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{coins_after.png}
+  \caption{coins -- equalized}
+\end{subfigure}
+\caption{Before/after equalization for moon, camera and coins.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{page_before.png}
+  \caption{page -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{page_after.png}
+  \caption{page -- equalized}
+\end{subfigure}
+
+\vspace{0.5em}
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{clock_motion_before.png}
+  \caption{clock\_motion -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{clock_motion_after.png}
+  \caption{clock\_motion -- equalized}
+\end{subfigure}
+
+\vspace{0.5em}
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{test_before.png}
+  \caption{test -- original}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{test_after.png}
+  \caption{test -- equalized}
+\end{subfigure}
+\caption{Before/after equalization for page, clock\_motion and test.}
+\end{figure}
+
+\subsection{Histograms before and after}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{hist_test.png}
+\caption{Histogram of \texttt{test} before and after equalization: pixel standard deviation rises from 50.9 to 73.4 and the 256 input levels spread across the range (173 levels used after discrete remapping).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{hist_albert_1024.png}
+\caption{Histogram of \texttt{albert\_1024} before and after: standard deviation 48.1 $\to$ 73.4; gaps between bars are expected from the discrete floor LUT (multiple input levels can map to the same output level, leaving some output levels unused).}
+\end{figure}
+
+The output histogram is visibly flatter and wider than the input histogram and
+the contrast (pixel standard deviation) increases substantially, satisfying the
+qualitative requirement. Because the mapping is discrete and integer-valued,
+the equalized histogram is not perfectly uniform: it shows the characteristic
+comb-like gaps, and the entropy/uniformity statistics can stay nearly unchanged
+even when contrast grows strongly (discussed further for LOL below).
+
+% =====================================================================
+\section{Validation on the LOL Low-Light Dataset}
+% =====================================================================
+
+To validate the three pipelines on an independent, larger database we used the
+LOL low-light dataset: 500 paired low-light (\texttt{low/}) and normal-light
+(\texttt{high/}) 600$\times$400 RGB PNG images (485 pairs in \texttt{our485}
+and 15 in \texttt{eval15}). The scripts in \texttt{scripts/run\_lol\_tests.py}
+audited the dataset, ran all 500 low images through all three versions,
+computed quality metrics against the high reference, checked pixel identity,
+and timed the full dataset. (\texttt{LOLdataset/} is not committed;
+\texttt{\_\_MACOSX/}, \texttt{.DS\_Store} and \texttt{.\_*} files are ignored.)
+
+\subsection{Dataset and quality metrics}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Split & Pairs & Dimensions & Format & Size (MB) \\
+\midrule
+our485 & 485 & 600$\times$400 & RGB PNG & 336.9 \\
+eval15 & 15  & 600$\times$400 & RGB PNG & 11.2 \\
+\midrule
+Total & 500 & 600$\times$400 (240,000 px) & RGB PNG & 348.1 \\
+\bottomrule
+\end{tabular}
+\caption{LOL dataset audit.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Metric & Low input & Equalized & High reference \\
+\midrule
+Mean intensity & 14.90 & 134.49 & 115.69 \\
+Contrast (std) & 10.36 & 70.96 & 45.84 \\
+Entropy (bits) & 4.69 & 4.65 & 7.15 \\
+Histogram uniformity (1 = flat) & 0.156 & 0.152 & 0.578 \\
+Dark-pixel fraction ($<$32) & 89.95\% & 8.46\% & 5.51\% \\
+\midrule
+PSNR vs high (dB) & 7.81 & 15.40 & -- \\
+SSIM vs high (8$\times$8 blocks) & 0.1757 & 0.4697 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Mean quality metrics over all 500 LOL low-light images (sequential equalization; high images are converted to grayscale with the same formula).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{lol_quality_metrics.png}
+\caption{LOL quality summary: PSNR and SSIM distributions against the high reference (a, b), and mean intensity / contrast boxplots for low input, equalized output and high reference (c, d).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{lol_psnr_gain_vs_brightness.png}
+\caption{PSNR and SSIM gain versus low-input mean brightness. Very dark images gain the most (about +8 to +15 dB PSNR); a few already reasonably exposed inputs lose contrast similarity because global HE over-stretches them.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{lol_aggregate_histograms.png}
+\caption{Mean histogram over all 500 LOL images before/after (linear and log scale). The low input is heavily skewed toward 0; equalization spreads it across the range with a comb-like discrete pattern; the high reference peaks in the mid-tones.}
+\end{figure}
+
+Histogram equalization brightens the dark low-light images strongly (mean
+intensity $14.9 \to 134.5$, contrast std $10.4 \to 71.0$, dark pixels
+$90\% \to 8.5\%$) and improves both reference metrics substantially
+(+7.59 dB PSNR and +0.294 SSIM on average). Entropy and histogram uniformity
+barely change ($4.69 \to 4.65$ bits, $0.156 \to 0.152$) because discrete HE
+produces a comb-like histogram rather than a perfectly uniform one; the high
+reference itself is much smoother (entropy 7.15 bits). The equalized contrast
+std (71.0) exceeds the high reference's 45.8, so global HE over-stretches
+contrast relative to ground truth. Most images improve, but a few already
+brighter/mixed low inputs lose up to 12.47 dB PSNR (for example
+\texttt{our485/450.png}: PSNR 23.42 $\to$ 10.95 dB, SSIM 0.946 $\to$ 0.718),
+which is an honest limitation of global grayscale HE.
+
+\subsection{Cross-implementation identity and performance on LOL}
+
+All three pipelines processed all 500 low-light images. OpenMP and MPI
+outputs were compared pixel-by-pixel with the sequential output (PNG files,
+max absolute difference 0, no missing files):
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Split & Images & OpenMP mismatches & MPI mismatches & Max diff \\
+\midrule
+our485 & 485 & 0 & 0 & 0 \\
+eval15 & 15  & 0 & 0 & 0 \\
+\midrule
+Total & 500 & 0 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Pixel identity of OpenMP and MPI versus sequential output on LOL.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+Sequential on all 500 LOL images & Value \\
+\midrule
+Compute mean / median & 0.2370 / 0.2162 ms per image \\
+Compute min / max & 0.1727 / 0.7048 ms \\
+Cost per pixel & 0.99 ns/pixel \\
+Total incl. PNG load+save (mean) & 29.18 ms per image \\
+\bottomrule
+\end{tabular}
+\caption{Sequential performance on the 500 LOL images (600$\times$400, 20 repeats).}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Workers & \multicolumn{2}{c}{OpenMP (threads)} & \multicolumn{2}{c}{MPI (processes)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & Mean ms & Speedup & Mean ms & Speedup \\
+\midrule
+1  & 0.2565 & 1.000$\times$ & 0.3280 & 1.000$\times$ \\
+2  & 0.2622 & 0.978$\times$ & 0.3386 & 0.969$\times$ \\
+4  & 0.2582 & 0.994$\times$ & 0.2596 & 1.263$\times$ \\
+8  & 0.2618 & 0.980$\times$ & 0.2462 & 1.332$\times$ \\
+16 & 0.2684 & 0.956$\times$ & 0.9320 & 0.352$\times$ \\
+\bottomrule
+\end{tabular}
+\caption{LOL full-dataset scaling across all 500 images (mean compute per image, 20 runs; MPI launched with \texttt{mpiexec -n 16} and includes communication). Medians are 0.208--0.215 ms for OpenMP and 0.236--0.322 ms for MPI.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{lol_time_vs_workers.png}
+\caption{Mean compute time per LOL image versus workers. OpenMP is flat (overhead-dominated); MPI gains modestly at 4--8 processes and collapses at 16.}
+\end{figure}
+
+The LOL results reinforce the original conclusion: 600$\times$400 images are
+small (240,000 pixels, about 0.2 ms sequential work), so OpenMP's thread
+launch/barrier/merge overhead outweighs the parallel work; MPI gains up to
+$1.33\times$ on 4--8 processes but oversubscribes the 8 physical cores at 16
+processes and slows down sharply. The full-dataset means are stable because
+each worker count averages over 500 images, and sequential throughput stays at
+about 1 ns/pixel, consistent with Section~2.
+
+\subsection{Example before/after cases}
+Five representative cases are saved in \texttt{results/lol/samples/}:
+darkest (\texttt{515.png}), median brightness (\texttt{105.png}), brightest
+(\texttt{643.png}), best PSNR change (\texttt{17.png}: 5.3 $\to$ 24.4 dB) and
+worst PSNR change (\texttt{450.png}: 23.4 $\to$ 11.0 dB). Montages show
+low input $\vert$ equalized $\vert$ high reference; histograms show low,
+equalized and high overlaid.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{our485_105_montage.png}
+\caption{Median LOL case (\texttt{our485/105.png}): low input, equalized output, high reference. PSNR vs high 6.25 $\to$ 16.82 dB, SSIM 0.123 $\to$ 0.483.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{our485_105_hist.png}
+\caption{Histograms of the median LOL case before/after with the high reference overlaid.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{our485_450_montage.png}
+\caption{Worst-case LOL example (\texttt{our485/450.png}), an already reasonably exposed input where global HE over-stretches contrast: PSNR vs high 23.42 $\to$ 10.95 dB, SSIM 0.946 $\to$ 0.718.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{our485_450_hist.png}
+\caption{Histograms of the worst-case LOL example.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{our485_17_montage.png}
+\caption{Best PSNR-change LOL example (\texttt{our485/17.png}): PSNR vs high 5.33 $\to$ 24.44 dB, SSIM 0.105 $\to$ 0.708.}
+\end{figure}
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+
+We implemented grayscale histogram equalization three ways and validated them
+on two independent datasets.
+\begin{itemize}[leftmargin=1.35em]
+  \item \textbf{Correctness:} the sequential code matches the brief's $4\times4$
+        example exactly, passes 13 unit tests including edge cases, and produces
+        pixel-identical output to OpenMP and MPI on all six shared benchmark
+        images and on all 500 LOL low-light images (0 mismatches, max diff 0).
+        Both parallel versions truly parallelize the histogram and remapping
+        passes, handle arbitrary sizes (Scatterv/Gatherv splits), and use
+        private histograms merged without races.
+  \item \textbf{Quality:} on the original benchmark images the equalized
+        histograms are visibly flatter and contrast increases strongly
+        (e.g.\ \texttt{test} std 50.9 $\to$ 73.4). On LOL low-light images
+        equalization lifts mean intensity $14.9 \to 134.5$, raises contrast
+        std $10.4 \to 71.0$, reduces dark pixels from 90\% to 8.5\%, and
+        improves PSNR/SSIM against the high reference by +7.59 dB / +0.294 on
+        average. Limitations are also clear: global grayscale HE discards
+        colour, over-stretches contrast relative to the high reference, does
+        not make the discrete histogram perfectly uniform (entropy and
+        uniformity stay nearly flat), and can degrade already well-exposed
+        images.
+  \item \textbf{Performance:} sequential time is linear in pixels
+        (about 1 ns/pixel, memory-bound, 0.21 ms at 512$^2$ to 72.26 ms at
+        8192$^2$). OpenMP shows almost no speedup on the tested sizes
+        (maximum $1.07\times$ on the original set, flat on LOL) because compute
+        time per image is tiny compared with thread/barrier/merge overhead;
+        the measured effective serial fraction is very high. MPI scales on the
+        largest image (up to $2.84\times$ on 8 processes for the 3.9M-pixel
+        \texttt{test}, $1.33\times$ on the 240k-pixel LOL images at 8
+        processes), but is limited by $O(N)$ scatter/gather communication and
+        latency on small images and collapses at 16 processes due to
+        oversubscription of 8 physical cores (16 logical threads). The results
+        are consistent across both datasets and explain why speedup is far
+        from linear for this memory-bound, fine-grained problem.
+\end{itemize}
+
+Possible future improvements: larger input images or image batches to amortize
+thread overhead, a parallel reduction/prefix sum without a critical section,
+hybrid MPI+OpenMP for very large images, and contrast-limited adaptive HE
+(CLAHE) or colour-preserving equalization for better low-light visual quality.
+
+% =====================================================================
+\section{Build and Run Instructions}
+% =====================================================================
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+Version & Folder & Build \\
+\midrule
+Sequential & \texttt{sequential/} & \texttt{build.bat} (Windows MSVC \texttt{/O2}) or \texttt{make} \\
+OpenMP & \texttt{omp/} & \texttt{build.bat} (\texttt{cl /clr /O2 Source.cpp}) \\
+MPI & \texttt{mpi/} & CMake Release with MS-MPI \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Sequential.}
+\begin{lstlisting}[style=cpp, language=bash, numbers=none, caption={Sequential build and run.}]
+cd sequential
+build.bat                         # or: make
+build\seq.exe <input> <output> [--max-level N] [--repeat R]
+              [--compare ref] [--csv file] [--dump-gray file] [--quiet]
+tests\run_tests.bat               # unit + CLI tests
+python scripts\run_seq_bench.py   # albert size series -> results/seq_timings.csv
+\end{lstlisting}
+Example: \texttt{build\textbackslash seq.exe "..\textbackslash Data\textbackslash Input\textbackslash camera.png" results\textbackslash camera\_out.png --repeat 5}.
+
+\paragraph{OpenMP.}
+\begin{lstlisting}[style=cpp, language=bash, numbers=none, caption={OpenMP build and run.}]
+cd omp
+build.bat
+build\omp.exe                     # GUI mode: original vs equalized tabs
+build\omp.exe --no-gui            # original benchmark, headless
+build\omp.exe --no-gui --no-save --input-dir <dir> --output-dir <dir> ^
+    --list <file> --threads 1,2,4,8,16 --runs 20
+\end{lstlisting}
+Optional flags: \texttt{--images a.png,b.png}, \texttt{--threads},
+\texttt{--runs}, \texttt{--no-original}, \texttt{--no-save}. Defaults use
+\texttt{../Data/Input} and the six shared images.
+
+\paragraph{MPI.}
+\begin{lstlisting}[style=cpp, language=bash, numbers=none, caption={MPI build and run.}]
+cd mpi
+cmake -S . -B build
+cmake --build build --config Release
+mpiexec -n 16 build\Release\hpc-project-mpi.exe
+mpiexec -n 16 build\Release\hpc-project-mpi.exe --no-save ^
+    --input-dir <dir> --output-dir <dir> --list <file> ^
+    --procs 1,2,4,8,16 --runs 20
+\end{lstlisting}
+Default run uses \texttt{Data/Input} (or \texttt{../Data/Input}) and tests
+1, 2, 4, 8, 16 processes; optional flags also support \texttt{--images},
+\texttt{--no-original} and \texttt{--runs}.
+
+\paragraph{Combined benchmarks and graph generation.}
+\begin{lstlisting}[style=cpp, language=bash, numbers=none, caption={Benchmark drivers.}]
+scripts\run_all_benchmarks.bat    # builds all three, runs them, verifies outputs
+python scripts\run_all_benchmarks.py --skip-build --mpi-procs 16 --seq-repeats 20
+python scripts\make_graphs.py     # results/graphs/*.png
+python scripts\run_lol_tests.py --runs 20 --seq-repeats 20
+                                  # LOL validation -> results/lol_report.md
+\end{lstlisting}
+
+\paragraph{Requirements and samples.}
+A C++17 compiler with Visual Studio C++ workload is required (MSVC for
+Windows); MS-MPI is needed for the MPI version; Python 3 is used by the
+benchmark scripts (standard library for \texttt{run\_all\_benchmarks.py} and
+\texttt{make\_graphs.py}; NumPy, Pillow and Matplotlib for
+\texttt{run\_lol\_tests.py}). Image codecs are vendored as header-only
+\texttt{stb\_image.h}/\texttt{stb\_image\_write.h} (public domain) -- nothing
+extra to install. Sample inputs are in \texttt{Data/Input/} and sample outputs
+in \texttt{Data/Output/}.
+
+\appendix
+\section{Requirements Check}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{5.2cm}p{9.5cm}@{}}
+\toprule
+Requirement & Evidence in this report / submission \\
+\midrule
+Sequential, OpenMP, MPI C++ versions & Sections 2--4; folders \texttt{sequential/}, \texttt{omp/}, \texttt{mpi/} \\
+Algorithm steps and 4$\times$4 example & Section 1.2; Listing \ref{lst:seq}; unit tests; exact expected output \\
+Configurable intensity/max level & \texttt{--max-level N}; test at $L_{\max}=20$ and 255 \\
+Output histogram flatter, contrast improved & Section 7; \texttt{hist\_test.png}, \texttt{hist\_albert\_1024.png}; histograms in Section 8 \\
+OpenMP/MPI identical to sequential & Section 6.5 (6 images MATCH); Section 8.2 (500 LOL images, 0 mismatches) \\
+Real parallel histogram and remapping & Listings \ref{lst:omp} and \ref{lst:mpi}; private histograms, critical merge, Allreduce, Scatterv/Gatherv \\
+Dynamic threads/processes and image size & \texttt{--threads}, \texttt{mpiexec -n P}, any input path/dimension; non-divisible splits via \texttt{split()} \\
+Tested on sizes, worker counts, edge cases, repeated timings & 73k--67M pixels; 1--16 workers; 1$\times$1, all-black, constant, ramp; 20/200 repeats \\
+Report content (implementations, screenshots, tables, graphs, conclusion, specs, build/run) & Sections 1--10 and this checklist \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
