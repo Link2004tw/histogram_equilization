@@ -200,11 +200,15 @@ int main(int argc, char** argv)
             Console::WriteLine("\n========================================");
             Console::WriteLine("Image: {0}", filename);
 
+            // std::endl (not "\n") flushes each line: the .NET Console
+            // writes above are flushed immediately, so without this the
+            // buffered std::cout lines would arrive out of order when
+            // stdout is redirected to a pipe or file.
             std::cout << "Image dimensions: "
-                << width << " x " << height << "\n";
+                << width << " x " << height << std::endl;
 
             std::cout << "Number of pixels: "
-                << num_pixels << "\n\n";
+                << num_pixels << std::endl << std::endl;
 
             double single_thread_time = 0;
 
@@ -239,7 +243,7 @@ int main(int argc, char** argv)
                 std::cout << "Threads: " << threads
                     << " | Time: " << elapsed_ms << " ms"
                     << " | Speedup: " << speedup
-                    << " | Efficiency: " << efficiency << "%\n";
+                    << " | Efficiency: " << efficiency << "%" << std::endl;
             }
 
             // Save the equalized image
