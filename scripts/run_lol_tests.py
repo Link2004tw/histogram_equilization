@@ -321,7 +321,7 @@ def parse_mpi_output(out):
     for line in out.splitlines():
         m = re.match(r"^Image: (.+)\.png\s*$", line)
         if m:
-            current = m.group(1)
+            current = m.group(1) + ".png"
             data.setdefault(current, {})
             continue
         if current is None:
