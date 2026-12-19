@@ -22,6 +22,7 @@
 }
 
 \graphicspath{{figures/}}
+\emergencystretch=2.5em
 
 \definecolor{codebg}{gray}{0.96}
 \definecolor{codekw}{rgb}{0.0,0.15,0.55}
@@ -63,10 +64,12 @@
 \begin{titlepage}
 \thispagestyle{empty}
 \centering
-\vspace*{1.2cm}
+\vspace*{0.3cm}
+\includegraphics[height=3.1cm]{eng_logo.png}\par
+\vspace{0.55cm}
 
 {\Large\bfseries CSE421 (UG2023) -- High-Performance Computing\par}
-\vspace{0.9cm}
+\vspace{0.8cm}
 
 {\Huge\bfseries Project \#4\par}
 \vspace{0.6cm}
@@ -97,6 +100,11 @@
 \end{tabular}
 
 \vfill
+{\large\bfseries Source code:\par}
+\vspace{0.15cm}
+{\small\href{https://github.com/Link2004tw/histogram_equilization.git}%
+{https://github.com/Link2004tw/histogram\_equilization.git}\par}
+\vspace{0.9cm}
 {\large Parallel Histogram Equalization of Gray Scale Images -- Project Report\par}
 \end{titlepage}
 
@@ -216,7 +224,8 @@ number of workers (threads or processes).
 
 \begin{table}[H]
 \centering
-\begin{tabular}{@{}p{3.4cm}p{3.7cm}p{4.0cm}p{4.0cm}@{}}
+\small
+\begin{tabular}{@{}p{3.1cm}p{3.5cm}p{4.1cm}p{4.1cm}@{}}
 \toprule
  & Sequential & OpenMP & MPI \\
 \midrule
@@ -245,8 +254,8 @@ The sequential version is self-contained in \texttt{sequential/}:
   \item \texttt{src/histeq\_common.cpp} -- histogram, LUT, remap, checksum,
         and pixel comparison;
   \item \texttt{src/image\_io.cpp} -- PNG/JPEG/BMP/TGA/PGM loading via vendored
-        header-only \texttt{stb\_image.h}/\texttt{stb\_image\_write.h}, grayscale
-        conversion, PNG/PGM writing;
+        header-only \texttt{stb\_image.h} / \texttt{stb\_image\_write.h},
+        grayscale conversion, PNG/PGM writing;
   \item \texttt{src/seq\_main.cpp} -- command-line driver, timing, optional CSV,
         dump-gray and compare modes;
   \item \texttt{tests/test\_seq.cpp} -- 13 unit tests; \texttt{tests/run\_tests.bat};
@@ -360,7 +369,8 @@ compute time separately from I/O.
 \subsection{Structure and parallel design}
 
 The OpenMP implementation lives in \texttt{omp/Source.cpp} and is built with
-MSVC as a C++/CLI application (\texttt{cl /clr /O2 Source.cpp}, \texttt{build.bat}).
+MSVC as a C++/CLI application (\texttt{cl /clr /O2 Source.cpp},
+\texttt{build.bat}).
 C++/CLI/.NET \texttt{System.Drawing.Bitmap} is used for image input/output and
 the optional WinForms viewer (original vs equalized tabs); the compute kernel
 \texttt{histogram\_equalization\_omp} is wrapped in
@@ -387,8 +397,8 @@ The parallel algorithm has four steps, all inside one
         ($\sum_{t<id} \mathrm{thread\_totals}[t]$). The second parallel loop
         normalizes each cumulative count to
         \texttt{255LL * cumulative\_count / num\_pixels}.
-  \item \textbf{Remap.} \texttt{\#pragma omp for nowait} performs
-        \texttt{output[i] = mapping[image[i]]} for every pixel in parallel.
+  \item \textbf{Remap.} \texttt{\#pragma omp for nowait} performs the
+        \texttt{output[i] = mapping[image[i]]} lookup for every pixel in parallel.
 \end{enumerate}
 
 The following listing highlights the parallelized parts with red bold text:
@@ -593,7 +603,8 @@ the results below show this clearly.
 \subsection{Machine, compilers and MPI}
 \begin{table}[H]
 \centering
-\begin{tabular}{@{}ll@{}}
+\small
+\begin{tabular}{@{}lp{11.2cm}@{}}
 \toprule
 Item & Value \\
 \midrule
@@ -1067,7 +1078,7 @@ launch/barrier/merge overhead outweighs the parallel work; MPI gains up to
 $1.33\times$ on 4--8 processes but oversubscribes the 8 physical cores at 16
 processes and slows down sharply. The full-dataset means are stable because
 each worker count averages over 500 images, and sequential throughput stays at
-about 1 ns/pixel, consistent with Section~2.
+about 1 ns/pixel, consistent with Section~2.3.
 
 \subsection{Example before/after cases}
 Five representative cases are saved in \texttt{results/lol/samples/}:
@@ -1156,6 +1167,16 @@ hybrid MPI+OpenMP for very large images, and contrast-limited adaptive HE
 \section{Build and Run Instructions}
 % =====================================================================
 
+\paragraph{Source repository.}
+All sources, scripts, sample inputs and benchmark artifacts are available at
+\href{https://github.com/Link2004tw/histogram_equilization.git}%
+{\texttt{https://github.com/Link2004tw/histogram\_equilization.git}}.
+Clone it with:
+\begin{lstlisting}[style=cpp, language=bash, numbers=none]
+git clone https://github.com/Link2004tw/histogram_equilization.git
+cd histogram_equilization
+\end{lstlisting}
+
 \begin{table}[H]
 \centering
 \begin{tabular}{@{}lll@{}}
@@ -1178,7 +1199,9 @@ build\seq.exe <input> <output> [--max-level N] [--repeat R]
 tests\run_tests.bat               # unit + CLI tests
 python scripts\run_seq_bench.py   # albert size series -> results/seq_timings.csv
 \end{lstlisting}
-Example: \texttt{build\textbackslash seq.exe "..\textbackslash Data\textbackslash Input\textbackslash camera.png" results\textbackslash camera\_out.png --repeat 5}.
+Example: \texttt{build\textbackslash seq.exe} \texttt{"..\textbackslash
+Data\textbackslash Input\textbackslash camera.png"}
+\texttt{results\textbackslash camera\_out.png} \texttt{--repeat 5}.
 
 \paragraph{OpenMP.}
 \begin{lstlisting}[style=cpp, language=bash, numbers=none, caption={OpenMP build and run.}]
