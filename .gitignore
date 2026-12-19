@@ -30,7 +30,6 @@ LOLdataset/
 sequential/data/
 sequential/results/
 results/*
-!results/benchmark_results.md
 **/[Dd]ata/[Oo]ut[Pp]ut/
 
 # Python
