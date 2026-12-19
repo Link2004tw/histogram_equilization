@@ -4,6 +4,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+#include <vector>
+
+namespace histeq {
+
+constexpr int kBins = 256;
+
+/* C++ API (used by the .cpp implementation and tests) */
+std::vector<uint64_t> build_histogram(const uint8_t* pixels, size_t n);
+std::vector<uint8_t> build_lut(const std::vector<uint64_t>& hist,
+                               size_t n, int max_level);
+void apply_lut(const uint8_t* in, uint8_t* out, size_t n,
+               const std::vector<uint8_t>& lut);
+uint64_t checksum(const uint8_t* pixels, size_t n);
+bool compare(const uint8_t* a, const uint8_t* b, size_t n, int& max_diff);
+
+} // namespace histeq
+#endif
+
 #define HISTEQ_BINS 256
 
 typedef struct {

@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 #include "histeq_common.h"
@@ -133,6 +134,9 @@ bool parse_args(int argc, char** argv, Options& options) {
 }
 
 void quote_csv(const char* text, char* out, size_t out_size) {
+  if (out_size == 0) {
+    return;
+  }
   size_t len = std::strlen(text);
   size_t pos = 0;
   if (pos < out_size - 1) out[pos++] = '"';
@@ -169,7 +173,10 @@ bool append_csv(const Options& options, const io::Image& image, int max_level,
   FILE* probe = open_file(options.csv_path, "rb");
   if (probe != nullptr) {
     if (fseek(probe, 0, SEEK_END) == 0) {
-      needs_header = ftell(probe) == 0;
+      const long size = ftell(probe);
+      needs_header = size == 0;
+    } else {
+      needs_header = false;
     }
     fclose(probe);
   }
@@ -314,6 +321,9 @@ int main(int argc, char** argv) {
     }
 
     return compared_ok ? 0 : 2;
+  } catch (const std::exception& e) {
+    fprintf(stderr, "error: %s\n", e.what());
+    return 1;
   } catch (...) {
     fprintf(stderr, "error: unknown exception\n");
     return 1;
