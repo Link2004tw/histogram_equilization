@@ -23,6 +23,9 @@ Release/
 *.VC.VC.opendb
 ipch/
 
+# Third-party / downloaded datasets (not part of the submission)
+LOLdataset/
+
 # Generated data and results (regenerate with scripts/)
 sequential/data/
 sequential/results/

@@ -2,6 +2,11 @@
 #include <limits>
 #include <vector>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <omp.h>
 
 #using <System.dll>
@@ -84,6 +89,70 @@ void histogram_equalization_omp(const int* image, int num_pixels, int* output)
 }
 #pragma managed(pop)
 
+static std::string trim_copy(const std::string& s)
+{
+    const char* ws = " \t\r\n";
+    size_t first = s.find_first_not_of(ws);
+    if (first == std::string::npos)
+        return "";
+    size_t last = s.find_last_not_of(ws);
+    return s.substr(first, last - first + 1);
+}
+
+static std::vector<std::string> split_csv(const std::string& s)
+{
+    std::vector<std::string> out;
+    std::stringstream ss(s);
+    std::string item;
+    while (std::getline(ss, item, ','))
+    {
+        item = trim_copy(item);
+        if (!item.empty())
+            out.push_back(item);
+    }
+    return out;
+}
+
+static std::vector<std::string> read_list_file(const char* path, bool& ok)
+{
+    std::vector<std::string> out;
+    std::ifstream in(path);
+    if (!in)
+    {
+        ok = false;
+        return out;
+    }
+    std::string line;
+    while (std::getline(in, line))
+    {
+        line = trim_copy(line);
+        if (!line.empty() && line[0] != '#')
+            out.push_back(line);
+    }
+    ok = true;
+    return out;
+}
+
+static std::vector<int> parse_positive_ints(const std::string& s, bool& ok)
+{
+    std::vector<int> out;
+    ok = true;
+    for (const std::string& item : split_csv(s))
+    {
+        char* end = nullptr;
+        long value = std::strtol(item.c_str(), &end, 10);
+        if (end == item.c_str() || *end != '\0' || value < 1)
+        {
+            ok = false;
+            return {};
+        }
+        out.push_back(static_cast<int>(value));
+    }
+    if (out.empty())
+        ok = false;
+    return out;
+}
+
 void createImage(const int* pixels, int width, int height, String^ path)
 {
     Bitmap bitmap(width, height);
@@ -103,32 +172,99 @@ void createImage(const int* pixels, int width, int height, String^ path)
 [STAThread]
 int main(int argc, char** argv)
 {
-    // --no-gui: run headless (for benchmarking); skips the WinForms window
+    // Defaults reproduce the original benchmark behaviour; optional flags
+    // allow arbitrary input/output folders and an explicit image list.
     bool no_gui = false;
+    bool no_save = false;
+    bool no_original = false;
+    std::string input_dir_arg = "../Data/Input";
+    std::string output_dir_arg = "../Data/Output";
+    std::vector<std::string> filenames = {
+        "moon.png",
+        "clock_motion.png",
+        "camera.png",
+        "coins.png",
+        "page.png",
+        "test.png"
+    };
+    std::vector<int> thread_counts = { 1, 2, 4, 8, 16 };
+    int runs = 20;
+
     for (int i = 1; i < argc; i++)
-        if (strcmp(argv[i], "--no-gui") == 0)
+    {
+        const char* arg = argv[i];
+        if (strcmp(arg, "--no-gui") == 0)
+        {
             no_gui = true;
+        }
+        else if (strcmp(arg, "--no-save") == 0)
+        {
+            no_save = true;
+        }
+        else if (strcmp(arg, "--no-original") == 0)
+        {
+            no_original = true;
+        }
+        else if (strcmp(arg, "--input-dir") == 0 && i + 1 < argc)
+        {
+            input_dir_arg = argv[++i];
+        }
+        else if (strcmp(arg, "--output-dir") == 0 && i + 1 < argc)
+        {
+            output_dir_arg = argv[++i];
+        }
+        else if (strcmp(arg, "--images") == 0 && i + 1 < argc)
+        {
+            filenames = split_csv(argv[++i]);
+            if (filenames.empty())
+            {
+                fprintf(stderr, "error: --images list is empty\n");
+                return 1;
+            }
+        }
+        else if (strcmp(arg, "--list") == 0 && i + 1 < argc)
+        {
+            bool ok = false;
+            filenames = read_list_file(argv[++i], ok);
+            if (!ok || filenames.empty())
+            {
+                fprintf(stderr, "error: cannot read image list '%s'\n", argv[i]);
+                return 1;
+            }
+        }
+        else if (strcmp(arg, "--threads") == 0 && i + 1 < argc)
+        {
+            bool ok = false;
+            thread_counts = parse_positive_ints(argv[++i], ok);
+            if (!ok)
+            {
+                fprintf(stderr, "error: invalid --threads list '%s'\n", argv[i]);
+                return 1;
+            }
+        }
+        else if (strcmp(arg, "--runs") == 0 && i + 1 < argc)
+        {
+            runs = atoi(argv[++i]);
+            if (runs < 1)
+            {
+                fprintf(stderr, "error: --runs must be >= 1\n");
+                return 1;
+            }
+        }
+        else
+        {
+            fprintf(stderr, "error: unknown or incomplete option '%s'\n", arg);
+            return 1;
+        }
+    }
 
     int processed = 0;
 
     try {
-        String^ input_dir = Path::GetFullPath("../Data/Input");
-        String^ output_dir = Path::GetFullPath("../Data/Output");
+        String^ input_dir = Path::GetFullPath(gcnew String(input_dir_arg.c_str()));
+        String^ output_dir = Path::GetFullPath(gcnew String(output_dir_arg.c_str()));
 
         Directory::CreateDirectory(output_dir);
-
-        // List of images to be processed
-        array<String^>^ filenames = {
-            "moon.png",
-            "clock_motion.png",
-            "camera.png",
-            "coins.png",
-            "page.png",
-            "test.png"
-        };
-
-        int thread_counts[] = { 1, 2, 4, 8, 16 };
-        const int runs = 20;
 
         // Disable dynamic adjustment of the number of threads
         omp_set_dynamic(0);
@@ -153,8 +289,9 @@ int main(int argc, char** argv)
         }
 
         // Process each image
-        for each(String ^ filename in filenames)
+        for (const std::string& filename_std : filenames)
         {
+            String^ filename = gcnew String(filename_std.c_str());
             String^ input_path = Path::Combine(input_dir, filename);
 
             if (!File::Exists(input_path)) {
@@ -195,7 +332,8 @@ int main(int argc, char** argv)
                 output_dir, name + "_equalized.png");
 
             // Save the original grayscale image
-            createImage(image.data(), width, height, original_path);
+            if (!no_save && !no_original)
+                createImage(image.data(), width, height, original_path);
 
             Console::WriteLine("\n========================================");
             Console::WriteLine("Image: {0}", filename);
@@ -247,7 +385,8 @@ int main(int argc, char** argv)
             }
 
             // Save the equalized image
-            createImage(output.data(), width, height, equalized_path);
+            if (!no_save)
+                createImage(output.data(), width, height, equalized_path);
 
             processed++;
 
