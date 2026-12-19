@@ -1,20 +1,20 @@
 #include <cstdio>
-#include <string>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "histeq_common.h"
 #include "image_io.h"
 #include "timer.h"
 
-using namespace std;
-
 namespace {
+
 struct Options {
-  string input;
-  string output;
-  string compare_path;
-  string csv_path;
-  string dump_gray_path;
+  const char* input = nullptr;
+  const char* output = nullptr;
+  const char* compare_path = nullptr;
+  const char* csv_path = nullptr;
+  const char* dump_gray_path = nullptr;
   int max_level = 255;
   int repeat = 1;
   bool quiet = false;
@@ -34,100 +34,85 @@ void print_usage(const char* program) {
          program);
 }
 
-bool parse_int(const string& text, int& value) {
-  size_t pos = 0;
-  try {
-    value = stoi(text, &pos);
-  } catch (...) {
+bool parse_int(const char* text, int& value) {
+  char* endptr = nullptr;
+  long val = std::strtol(text, &endptr, 10);
+  if (endptr == text || *endptr != '\0') {
     return false;
   }
-
-  return pos == text.size();
-}
-
-bool option_value(int argc, char** argv, int& i, string& value,
-                  string& error) {
-  if (i + 1 >= argc) {
-    error = "missing value";
-    return false;
-  }
-
-  value = argv[++i];
+  value = static_cast<int>(val);
   return true;
 }
 
 bool parse_args(int argc, char** argv, Options& options) {
-  vector<string> positional;
+  const char* positional[2] = {nullptr, nullptr};
+  int pos_count = 0;
+
   for (int i = 1; i < argc; ++i) {
-    const string arg = argv[i];
-    if (arg == "-h" || arg == "--help") {
+    const char* arg = argv[i];
+    if (std::strcmp(arg, "-h") == 0 || std::strcmp(arg, "--help") == 0) {
       print_usage(argv[0]);
       options.help = true;
       return true;
     }
 
-    if (arg == "--quiet") {
+    if (std::strcmp(arg, "--quiet") == 0) {
       options.quiet = true;
       continue;
     }
 
-    if (arg == "--max-level" || arg == "--repeat") {
-      string text;
-      string error;
-      int parsed = 0;
-      const bool have_value =
-          option_value(argc, argv, i, text, error) && parse_int(text, parsed);
-      if (!have_value) {
-        if (error.empty()) {
-          fprintf(stderr, "error: invalid integer for %s: '%s'\n", arg.c_str(),
-                  text.c_str());
-        } else {
-          fprintf(stderr, "error: %s for %s\n", error.c_str(), arg.c_str());
-        }
-
+    if (std::strcmp(arg, "--max-level") == 0 || std::strcmp(arg, "--repeat") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "error: missing value for %s\n", arg);
         return false;
       }
-
-      if (arg == "--max-level") {
+      int parsed = 0;
+      if (!parse_int(argv[i + 1], parsed)) {
+        fprintf(stderr, "error: invalid integer for %s: '%s'\n", arg, argv[i + 1]);
+        return false;
+      }
+      ++i;
+      if (std::strcmp(arg, "--max-level") == 0) {
         options.max_level = parsed;
       } else {
         options.repeat = parsed;
       }
-
       continue;
     }
 
-    if (arg == "--compare" || arg == "--csv" || arg == "--dump-gray") {
-      string text;
-      string error;
-      if (!option_value(argc, argv, i, text, error)) {
-        fprintf(stderr, "error: %s for %s\n", error.c_str(), arg.c_str());
+    if (std::strcmp(arg, "--compare") == 0 || std::strcmp(arg, "--csv") == 0 || std::strcmp(arg, "--dump-gray") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "error: missing value for %s\n", arg);
         return false;
       }
-
-      if (arg == "--compare") {
-        options.compare_path = text;
-      } else if (arg == "--csv") {
-        options.csv_path = text;
+      const char* value = argv[++i];
+      if (std::strcmp(arg, "--compare") == 0) {
+        options.compare_path = value;
+      } else if (std::strcmp(arg, "--csv") == 0) {
+        options.csv_path = value;
       } else {
-        options.dump_gray_path = text;
+        options.dump_gray_path = value;
       }
-
       continue;
     }
 
-    if (arg.size() > 1 && arg[0] == '-') {
-      fprintf(stderr, "error: unknown option '%s'\n", arg.c_str());
+    if (arg[0] == '-' && arg[1] != '\0') {
+      fprintf(stderr, "error: unknown option '%s'\n", arg);
       return false;
     }
 
-    positional.push_back(arg);
+    if (pos_count < 2) {
+      positional[pos_count++] = arg;
+    } else {
+      fprintf(stderr, "error: too many positional arguments\n");
+      return false;
+    }
   }
 
-  if (positional.size() != 2) {
+  if (pos_count != 2) {
     fprintf(stderr,
-            "error: expected <input> and <output>, got %zu positional argument(s)\n",
-            positional.size());
+            "error: expected <input> and <output>, got %d positional argument(s)\n",
+            pos_count);
     print_usage(argv[0]);
     return false;
   }
@@ -147,18 +132,22 @@ bool parse_args(int argc, char** argv, Options& options) {
   return true;
 }
 
-string quote_csv(const string& text) {
-  string out = "\"";
-  for (const char c : text) {
-    if (c == '"') {
-      out += "\"\"";
+void quote_csv(const char* text, char* out, size_t out_size) {
+  size_t len = std::strlen(text);
+  size_t pos = 0;
+  if (pos < out_size - 1) out[pos++] = '"';
+  for (size_t i = 0; i < len && pos < out_size - 1; ++i) {
+    if (text[i] == '"') {
+      if (pos + 1 < out_size - 1) {
+        out[pos++] = '"';
+        out[pos++] = '"';
+      }
     } else {
-      out += c;
+      out[pos++] = text[i];
     }
   }
-
-  out += '"';
-  return out;
+  if (pos < out_size - 1) out[pos++] = '"';
+  out[pos] = '\0';
 }
 
 FILE* open_file(const char* path, const char* mode) {
@@ -167,7 +156,6 @@ FILE* open_file(const char* path, const char* mode) {
   if (fopen_s(&file, path, mode) != 0) {
     return nullptr;
   }
-
   return file;
 #else
   return fopen(path, mode);
@@ -178,16 +166,15 @@ bool append_csv(const Options& options, const io::Image& image, int max_level,
                 double compute_mean_ms, double compute_min_ms,
                 double total_ms, uint64_t checksum) {
   bool needs_header = true;
-  FILE* probe = open_file(options.csv_path.c_str(), "rb");
+  FILE* probe = open_file(options.csv_path, "rb");
   if (probe != nullptr) {
     if (fseek(probe, 0, SEEK_END) == 0) {
       needs_header = ftell(probe) == 0;
     }
-
     fclose(probe);
   }
 
-  FILE* file = open_file(options.csv_path.c_str(), "ab");
+  FILE* file = open_file(options.csv_path, "ab");
   if (file == nullptr) {
     return false;
   }
@@ -205,19 +192,26 @@ bool append_csv(const Options& options, const io::Image& image, int max_level,
   char checksum_text[32];
   snprintf(checksum_text, sizeof(checksum_text), "0x%016llx",
            static_cast<unsigned long long>(checksum));
-  const string row = "seq," + quote_csv(options.input) + "," +
-                     to_string(image.width) + "," + to_string(image.height) +
-                     "," + to_string(image.pixels()) + ",1," +
-                     to_string(max_level) + "," + to_string(options.repeat) +
-                     "," + times + "," + checksum_text;
-  ok = ok && fputs(row.c_str(), file) >= 0 && fputc('\n', file) != EOF;
+  
+  char quoted_input[1024];
+  quote_csv(options.input, quoted_input, sizeof(quoted_input));
+  
+  char row[2048];
+  snprintf(row, sizeof(row),
+           "seq,%s,%d,%d,%zu,1,%d,%d,%s,%s",
+           quoted_input,
+           image.width, image.height, image.pixels(),
+           max_level, options.repeat,
+           times, checksum_text);
+  
+  ok = ok && fputs(row, file) >= 0 && fputc('\n', file) != EOF;
   if (fclose(file) != 0) {
     ok = false;
   }
-
   return ok;
 }
-}
+
+} // namespace
 
 int main(int argc, char** argv) {
   Options options;
@@ -239,7 +233,7 @@ int main(int argc, char** argv) {
       return 1;
     }
 
-    if (!options.dump_gray_path.empty()) {
+    if (options.dump_gray_path) {
       io::save_gray(options.dump_gray_path, input);
     }
 
@@ -251,9 +245,9 @@ int main(int argc, char** argv) {
     double compute_min = 0.0;
     for (int run = 0; run < options.repeat; ++run) {
       timer.start();
-      const vector<uint64_t> hist =
+      const std::vector<uint64_t> hist =
           histeq::build_histogram(input.gray.data(), input.gray.size());
-      const vector<uint8_t> lut =
+      const std::vector<uint8_t> lut =
           histeq::build_lut(hist, input.gray.size(), options.max_level);
       histeq::apply_lut(input.gray.data(), output.gray.data(),
                         input.gray.size(), lut);
@@ -273,7 +267,7 @@ int main(int argc, char** argv) {
         histeq::checksum(output.gray.data(), output.gray.size());
     bool compared_ok = true;
     int compared_max_diff = 0;
-    if (!options.compare_path.empty()) {
+    if (options.compare_path) {
       const io::Image reference = io::load_gray(options.compare_path);
       if (reference.width != output.width || reference.height != output.height) {
         fprintf(stderr, "error: reference image has different dimensions\n");
@@ -288,18 +282,18 @@ int main(int argc, char** argv) {
       char checksum_text[32];
       snprintf(checksum_text, sizeof(checksum_text), "0x%016llx",
                static_cast<unsigned long long>(output_checksum));
-      printf("image    : %s (%dx%d, %zu pixels)\n", options.input.c_str(),
+      printf("image    : %s (%dx%d, %zu pixels)\n", options.input,
              input.width, input.height, input.pixels());
-      printf("output   : %s\n", options.output.c_str());
+      printf("output   : %s\n", options.output);
       printf("max level: %d\n", options.max_level);
       printf("repeats  : %d\n", options.repeat);
       printf("compute  : %g ms (mean), %g ms (min)\n", compute_mean, compute_min);
       printf("total    : %g ms (load %g + compute %g + save %g)\n", total_ms,
              load_ms, compute_mean, save_ms);
       printf("checksum : %s\n", checksum_text);
-      if (!options.compare_path.empty()) {
+      if (options.compare_path) {
         printf("compare  : %s -> %s (max diff %d)\n",
-               options.compare_path.c_str(),
+               options.compare_path,
                compared_ok ? "MATCH" : "MISMATCH", compared_max_diff);
       }
     }
@@ -311,7 +305,7 @@ int main(int argc, char** argv) {
         input.width, input.height, input.pixels(), options.max_level,
         options.repeat, compute_mean, compute_min, total_ms,
         static_cast<unsigned long long>(output_checksum));
-    if (!options.csv_path.empty()) {
+    if (options.csv_path) {
       if (!append_csv(options, input, options.max_level, compute_mean,
                       compute_min, total_ms, output_checksum)) {
         fprintf(stderr, "error: cannot write CSV file\n");

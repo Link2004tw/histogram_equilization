@@ -20,14 +20,14 @@ if errorlevel 1 (
 if not exist build mkdir build
 if not exist build\obj_seq mkdir build\obj_seq
 if not exist build\obj_test mkdir build\obj_test
-set "CFLAGS=/nologo /O2 /std:c++17 /EHsc /W3 /I include /I third_party"
+set "CFLAGS=/nologo /O2 /std:c11 /W3 /I include /I third_party"
 echo Building build\seq.exe ...
-cl %CFLAGS% /Fo:build\obj_seq\ /Fd:build\obj_seq\vc.pdb ^
-   src\histeq_common.cpp src\image_io.cpp src\seq_main.cpp /Fe:build\seq.exe
+cl %CFLAGS% /TC /Fo:build\obj_seq\ /Fd:build\obj_seq\vc.pdb ^
+   src\histeq_common.c src\image_io.c src\seq_main.c src\timer.c /Fe:build\seq.exe
 if errorlevel 1 goto :fail
 echo Building build\test_seq.exe ...
-cl %CFLAGS% /Fo:build\obj_test\ /Fd:build\obj_test\vc.pdb ^
-   tests\test_seq.cpp src\histeq_common.cpp src\image_io.cpp /Fe:build\test_seq.exe
+cl %CFLAGS% /TC /Fo:build\obj_test\ /Fd:build\obj_test\vc.pdb ^
+   tests\test_seq.c src\histeq_common.c src\image_io.c src\timer.c /Fe:build\test_seq.exe
 if errorlevel 1 goto :fail
 echo.
 echo Build finished:

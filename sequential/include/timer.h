@@ -1,22 +1,19 @@
 #ifndef TIMER_H
 #define TIMER_H
 
-#include <chrono>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-namespace util {
-using namespace std;
-class Timer {
+typedef struct {
+    double start_time;
+} timer_t;
 
- public:
-  void start() { start_ = chrono::steady_clock::now(); }
-  double elapsed_ms() const {
-    const auto now = chrono::steady_clock::now();
-    return chrono::duration<double, milli>(now - start_).count();
-  }
+void timer_start(timer_t* t);
+double timer_elapsed_ms(const timer_t* t);
 
- private:
-  chrono::steady_clock::time_point start_{};
-};
+#ifdef __cplusplus
 }
+#endif
 
 #endif
