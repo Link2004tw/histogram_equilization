@@ -1,5 +1,8 @@
 # Build output
 sequential/build/
+omp/build/
+mpi/build/
+mpi/cmake-build*/
 Debug/
 Release/
 *.obj
@@ -9,17 +12,23 @@ Release/
 *.idb
 *.tlog
 *.lastbuildstate
+*.log
+*.recipe
 
 # Visual Studio
 .vs/
 *.suo
 *.user
 *.VC.db
+*.VC.VC.opendb
 ipch/
 
 # Generated data and results (regenerate with scripts/)
 sequential/data/
 sequential/results/
+results/*
+!results/benchmark_results.md
+/Data/[Oo]ut[Pp]ut/
 
 # Python
 __pycache__/
