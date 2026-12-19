@@ -110,7 +110,10 @@ Image load_gray(const char* path) {
   int width = 0;
   int height = 0;
   int channels = 0;
-  unsigned char* data = stbi_load(path, &width, &height, &channels, 1);
+  /* Load RGB and convert with (R+G+B)/3, the same formula the OpenMP and
+   * MPI versions use, so all three produce identical output. (stb's
+   * 1-channel load would apply a different luma formula instead.) */
+  unsigned char* data = stbi_load(path, &width, &height, &channels, 3);
   if (data == nullptr) {
     const char* reason = stbi_failure_reason();
     throw std::runtime_error(std::string("cannot load image '") + path + "': " +
@@ -127,7 +130,8 @@ Image load_gray(const char* path) {
   image.height = height;
   image.gray.resize(image.pixels());
   for (size_t i = 0; i < image.pixels(); ++i) {
-    image.gray[i] = data[i];
+    image.gray[i] = (uint8_t)
+        ((data[3 * i] + data[3 * i + 1] + data[3 * i + 2]) / 3);
   }
 
   stbi_image_free(data);

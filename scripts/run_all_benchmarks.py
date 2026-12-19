@@ -226,6 +226,36 @@ def run_mpi(nprocs):
     return results
 
 
+def verify_outputs():
+    """Check that the sequential equalization is pixel-identical to the
+    OpenMP and MPI outputs by comparing with `seq --compare` (exit 0 =
+    MATCH, exit 2 = mismatch).
+
+    Returns {image: {"omp": str, "mpi": str}}.
+    """
+    log("== Verifying identical output (seq vs omp vs mpi) ==")
+    seq_exe = REPO / "sequential" / "build" / "seq.exe"
+    tmp = REPO / "results" / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    results = {}
+    for name in IMAGES:
+        src = REPO / "Data" / "Input" / f"{name}.png"
+        out = tmp / f"verify_{name}.pgm"
+        entry = {}
+        refs = (("omp", REPO / "Data" / "Output" / f"{name}_equalized.png"),
+                ("mpi", REPO / "mpi" / "Data" / "Output" / f"{name}_equalized.png"))
+        for label, ref in refs:
+            if not ref.exists():
+                entry[label] = "n/a"
+                continue
+            rc, _ = run([seq_exe, src, out, "--quiet", "--compare", ref], timeout=600)
+            entry[label] = {0: "MATCH", 2: "MISMATCH"}.get(rc, f"error({rc})")
+        results[name] = entry
+        log(f"  {name:14s} vs omp: {entry['omp']}, vs mpi: {entry['mpi']}")
+    return results
+
+
 # --------------------------------------------------------------------------
 # Markdown report
 # --------------------------------------------------------------------------
@@ -244,7 +274,7 @@ def best_of(r):
     return None, None
 
 
-def write_report(seq, omp, mpi, seq_repeats, mpi_procs, out_path):
+def write_report(seq, omp, mpi, verify, seq_repeats, mpi_procs, out_path):
     lines = []
     lines.append("# Histogram Equalization Benchmark")
     lines.append("")
@@ -311,6 +341,26 @@ def write_report(seq, omp, mpi, seq_repeats, mpi_procs, out_path):
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     lines.append("")
 
+    # --- Output identity check -------------------------------------------
+    if verify is not None:
+        lines.append("## Output identity check (sequential vs OpenMP vs MPI)")
+        lines.append("")
+        lines.append("All three versions use the same grayscale conversion "
+                     "(`(R+G+B)/3`) and LUT formula (`floor(255*cum/N)`), so "
+                     "their equalized images must be pixel-identical. Checked "
+                     "with `seq --compare` against the PNGs written by the "
+                     "OpenMP and MPI runs (MATCH = identical pixels):")
+        lines.append("")
+        lines.append("| Image | vs OpenMP | vs MPI |")
+        lines.append("|---|---|---|")
+        for name in IMAGES:
+            v = verify.get(name) or {}
+            lines.append(f"| {name} | {v.get('omp', 'n/a')} | {v.get('mpi', 'n/a')} |")
+        lines.append("")
+        lines.append("(JPEG inputs are not covered: the stb and GDI+ decoders "
+                     "are not bit-exact, so results may differ by ±1.)")
+        lines.append("")
+
     lines.append("Notes:")
     lines.append("")
     lines.append("- Sequential and OpenMP time the identical compute loop "
@@ -339,6 +389,8 @@ def main():
                     help="number of MPI processes to launch (default: core count, max 16)")
     ap.add_argument("--seq-repeats", type=int, default=20,
                     help="computation repeats for the sequential version (default 20)")
+    ap.add_argument("--no-verify", action="store_true",
+                    help="skip the seq-vs-omp-vs-mpi output identity check")
     ap.add_argument("--out", default=str(REPO / "results" / "benchmark_results.md"),
                     help="output markdown file")
     args = ap.parse_args()
@@ -352,8 +404,10 @@ def main():
     seq = run_seq(args.seq_repeats)
     omp = run_omp()
     mpi = run_mpi(args.mpi_procs)
+    verify = None if args.no_verify else verify_outputs()
 
-    write_report(seq, omp, mpi, args.seq_repeats, args.mpi_procs, Path(args.out))
+    write_report(seq, omp, mpi, verify, args.seq_repeats, args.mpi_procs,
+                 Path(args.out))
     log(f"Total wall time: {time.time() - t0:.1f} s")
 
 

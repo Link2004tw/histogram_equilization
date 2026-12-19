@@ -110,7 +110,10 @@ int image_io_load_gray(const char* path, histeq_image_t* out_image) {
     }
 
     int width = 0, height = 0, channels = 0;
-    unsigned char* data = stbi_load(path, &width, &height, &channels, 1);
+    /* Load RGB and convert with (R+G+B)/3, the same formula the OpenMP and
+     * MPI versions use, so all three produce identical output. (stb's
+     * 1-channel load would apply a different luma formula instead.) */
+    unsigned char* data = stbi_load(path, &width, &height, &channels, 3);
     if (!data) return -2;
 
     if (width <= 0 || height <= 0) {
@@ -123,7 +126,11 @@ int image_io_load_gray(const char* path, histeq_image_t* out_image) {
         return -4;
     }
 
-    memcpy(out_image->gray.data, data, out_image->gray.size);
+    size_t pixels = (size_t)width * (size_t)height;
+    for (size_t i = 0; i < pixels; ++i) {
+        out_image->gray.data[i] = (uint8_t)
+            ((data[3 * i] + data[3 * i + 1] + data[3 * i + 2]) / 3);
+    }
     stbi_image_free(data);
     return 0;
 }
